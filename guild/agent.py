@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from guild.persistence import load_agent_context, write_session_history
-from guild.providers import Message, Provider, TokenUsage
+from guild.providers import Message, Provider, ToolDef, TokenUsage
 from guild.tools import (
     append_file,
     list_files,
@@ -48,6 +48,68 @@ class AgentResult:
 # ---------------------------------------------------------------------------
 # Tool registry
 # ---------------------------------------------------------------------------
+
+_TOOL_DEFS = [
+    ToolDef(
+        name="write_wiki_page",
+        description="Create or fully replace a wiki page. Always provide complete content.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Page identifier, e.g. 'meridian-holdings'"},
+                "type": {"type": "string", "enum": ["entity", "finding", "concept", "timeline", "summary"]},
+                "metadata": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "status": {"type": "string", "enum": ["active", "archived", "unverified"]},
+                        "confidence": {"type": "string", "enum": ["high", "medium", "low", "speculative"]},
+                    },
+                    "required": ["title", "tags", "status", "confidence"],
+                },
+                "content": {"type": "string", "description": "Full markdown body (no front matter)"},
+            },
+            "required": ["slug", "type", "metadata", "content"],
+        },
+    ),
+    ToolDef(
+        name="query_wiki",
+        description="Search the wiki index and retrieve matching pages with content.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Filter by any matching tag"},
+                "type": {"type": "string", "description": "Filter by page type"},
+                "query": {"type": "string", "description": "Full-text search across page titles and content"},
+                "status": {"type": "string", "description": "Filter by status (default: all)"},
+                "confidence": {"type": "string", "description": "Filter by confidence level"},
+            },
+        },
+    ),
+    ToolDef(
+        name="read_file",
+        description="Read any file from the project by path.",
+        parameters={
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+    ),
+    ToolDef(
+        name="web_search",
+        description="Search the web and return a list of results.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "num_results": {"type": "integer", "default": 5},
+            },
+            "required": ["query"],
+        },
+    ),
+]
+
 
 def _build_tool_registry(project_dir: Path) -> dict:
     """Return a mapping of tool name → callable with project_dir bound."""
@@ -136,9 +198,15 @@ async def run_agent(
 
     # --- Agentic loop ---
     for round_num in range(max_tool_rounds + 1):
-        response = await provider.chat(messages)
+        response = await provider.chat(messages, tools=_TOOL_DEFS)
         total_input += response.usage.input_tokens
         total_output += response.usage.output_tokens
+
+        # Provider error (network down, model 404, etc.) — surface as partial
+        if response.finish_reason == "error":
+            partial = True
+            final_output = f"[provider error: {response.raw.get('error', 'unknown')}]"
+            break
 
         if response.finish_reason != "tool_calls" or not response.tool_calls:
             final_output = response.content

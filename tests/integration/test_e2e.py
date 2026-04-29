@@ -311,7 +311,7 @@ class TestMilestone1DefinitionOfDone:
 
         result_init = subprocess.run(
             [sys.executable, "-m", "guild.cli", "init",
-             "--name", "E2E Test Team", "--agents", "analyst", "--model", "ollama/qwen2.5:14b"],
+             "--name", "E2E Test Team", "--agents", "analyst", "--model", "ollama/gemma4:26b"],
             cwd=str(project_dir),
             capture_output=True, text=True, env=env,
         )
@@ -346,7 +346,7 @@ async def test_live_ollama_writes_wiki_page(tmp_path):
 
     from guild.providers import OllamaProvider
     init_project(tmp_path, agents=["researcher"])
-    provider = OllamaProvider(model="qwen2.5:14b")
+    provider = OllamaProvider(model="gemma4:26b")
 
     result = await run_agent(
         project_dir=tmp_path,

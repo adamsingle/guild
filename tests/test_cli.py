@@ -43,7 +43,7 @@ class TestGuildInit:
         assert (project_dir / ".guild").is_dir()
 
     def test_init_creates_guild_yaml(self, project_dir):
-        result = run_guild(["init", "--name", "Test Team", "--model", "ollama/qwen2.5:14b"], cwd=project_dir)
+        result = run_guild(["init", "--name", "Test Team", "--model", "ollama/gemma4:26b"], cwd=project_dir)
         assert result.returncode == 0
         guild_yaml = project_dir / "guild.yaml"
         assert guild_yaml.exists()
@@ -77,9 +77,9 @@ class TestGuildInit:
         assert "My Team" in result.stdout or "initialized" in result.stdout.lower() or "init" in result.stdout.lower()
 
     def test_init_default_model_in_guild_yaml(self, project_dir):
-        run_guild(["init", "--name", "Team", "--model", "ollama/qwen2.5:14b"], cwd=project_dir)
+        run_guild(["init", "--name", "Team", "--model", "ollama/gemma4:26b"], cwd=project_dir)
         yaml_text = (project_dir / "guild.yaml").read_text(encoding="utf-8")
-        assert "ollama/qwen2.5:14b" in yaml_text
+        assert "ollama/gemma4:26b" in yaml_text
 
 
 # ---------------------------------------------------------------------------
