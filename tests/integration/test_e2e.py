@@ -1,4 +1,4 @@
-"""End-to-end integration tests for Guild Milestone 1.
+"""End-to-end integration tests for Guild Milestones 1 and 2.
 
 These tests wire together providers, tools, persistence, agent, and CLI
 without mocking any internal Guild module. The only thing mocked is the
@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from guild.agent import run_agent, AgentResult
+from guild.coordinator import run_team, CoordinatorResult
 from guild.persistence import init_project, load_agent_context
 from guild.providers import ProviderResponse, ToolCall, TokenUsage
 from guild.tools import write_wiki_page, query_wiki
@@ -330,6 +331,271 @@ class TestMilestone1DefinitionOfDone:
         log_dir = project_dir / ".guild" / "log"
         logs = list(log_dir.glob("session-*.md"))
         assert len(logs) >= 1
+
+
+# ---------------------------------------------------------------------------
+# Milestone 2 definition-of-done test
+# ---------------------------------------------------------------------------
+
+class TestMilestone2DefinitionOfDone:
+    """
+    Done when: A 3-agent team handles a task sequentially, each agent building
+    on the previous one's output, with decisions logged.
+    """
+
+    def _three_agent_config(self):
+        return {
+            "name": "Test Team",
+            "coordinator": {
+                "mode": "rules",
+                "routing": {
+                    "researcher": ["research", "find"],
+                    "analyst": ["analyse", "summarise"],
+                    "editor": ["edit", "write"],
+                },
+            },
+            "agents": {
+                "researcher": {"model": "mock"},
+                "analyst": {"model": "mock"},
+                "editor": {"model": "mock"},
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_three_agent_sequential_task(self, project_dir):
+        """All three agents run in sequence, each building on the previous output."""
+        init_project(project_dir, agents=["researcher", "analyst", "editor"])
+        config = self._three_agent_config()
+
+        call_log: list[tuple[str, str]] = []
+
+        def make_provider(model):
+            p = ScriptedProvider.__new__(ScriptedProvider)
+            p._index = 0
+            p.call_log = []
+            agent_responses = {
+                "mock": "Agent output.",
+            }
+
+            async def chat(messages, tools=None, temperature=0.7, max_tokens=4096):
+                user_msg = next((m.content for m in messages if m.role == "user"), "")
+                call_log.append((model, user_msg))
+                return ProviderResponse(
+                    content=f"Output from {model}",
+                    tool_calls=[],
+                    finish_reason="stop",
+                    usage=TokenUsage(10, 5),
+                    raw={},
+                )
+
+            p.chat = chat
+            return p
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research, analyse, and write about fusion energy",
+            config=config,
+            make_provider=make_provider,
+        )
+
+        assert isinstance(result, CoordinatorResult)
+        assert len(result.agents_used) == 3
+        assert "researcher" in result.agents_used
+        assert "analyst" in result.agents_used
+        assert "editor" in result.agents_used
+
+    @pytest.mark.asyncio
+    async def test_each_agent_receives_previous_output(self, project_dir):
+        """Agent N receives agent N-1's output as context in its task."""
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = {
+            "name": "Team",
+            "coordinator": {
+                "mode": "rules",
+                "routing": {
+                    "researcher": ["research"],
+                    "analyst": ["analyse"],
+                },
+            },
+            "agents": {
+                "researcher": {"model": "m"},
+                "analyst": {"model": "m"},
+            },
+        }
+
+        tasks_seen: list[str] = []
+        call_count = {"n": 0}
+
+        def make_provider(model):
+            class _P:
+                async def chat(self, messages, tools=None, temperature=0.7, max_tokens=4096):
+                    user_msg = next((m.content for m in messages if m.role == "user"), "")
+                    tasks_seen.append(user_msg)
+                    call_count["n"] += 1
+                    return ProviderResponse(
+                        content=f"research findings {call_count['n']}",
+                        tool_calls=[],
+                        finish_reason="stop",
+                        usage=TokenUsage(10, 5),
+                        raw={},
+                    )
+            return _P()
+
+        await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=make_provider,
+        )
+
+        assert len(tasks_seen) >= 2
+        # Second agent's task must reference the first agent's output
+        assert "researcher" in tasks_seen[1]
+        assert "research findings" in tasks_seen[1]
+
+    @pytest.mark.asyncio
+    async def test_decisions_logged_for_all_agents(self, project_dir):
+        """After a 3-agent run, decisions.md contains entries for each agent."""
+        init_project(project_dir, agents=["researcher", "analyst", "editor"])
+        config = self._three_agent_config()
+
+        def make_provider(model):
+            class _P:
+                async def chat(self, messages, tools=None, temperature=0.7, max_tokens=4096):
+                    return ProviderResponse(
+                        content="Done.",
+                        tool_calls=[],
+                        finish_reason="stop",
+                        usage=TokenUsage(10, 5),
+                        raw={},
+                    )
+            return _P()
+
+        await run_team(
+            project_dir=project_dir,
+            task="research, analyse, and write about something",
+            config=config,
+            make_provider=make_provider,
+        )
+
+        decisions_path = project_dir / ".guild" / "shared" / "decisions.md"
+        assert decisions_path.exists()
+        text = decisions_path.read_text(encoding="utf-8")
+        assert "researcher" in text
+        assert "analyst" in text
+        assert "editor" in text
+
+    @pytest.mark.asyncio
+    async def test_final_output_is_last_agent_output(self, project_dir):
+        """The coordinator result output is the last agent's output."""
+        init_project(project_dir, agents=["researcher", "editor"])
+        config = {
+            "name": "Team",
+            "coordinator": {
+                "mode": "rules",
+                "routing": {
+                    "researcher": ["research"],
+                    "editor": ["edit", "write"],
+                },
+            },
+            "agents": {
+                "researcher": {"model": "m"},
+                "editor": {"model": "m"},
+            },
+        }
+
+        call_count = {"n": 0}
+
+        def make_provider(model):
+            class _P:
+                async def chat(self, messages, tools=None, temperature=0.7, max_tokens=4096):
+                    call_count["n"] += 1
+                    return ProviderResponse(
+                        content=f"output_{call_count['n']}",
+                        tool_calls=[],
+                        finish_reason="stop",
+                        usage=TokenUsage(10, 5),
+                        raw={},
+                    )
+            return _P()
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and write about fusion energy",
+            config=config,
+            make_provider=make_provider,
+        )
+
+        assert result.output == result.agent_outputs["editor"]
+        assert result.output == "output_2"
+
+    @pytest.mark.asyncio
+    async def test_wiki_pages_from_all_agents_persist(self, project_dir):
+        """Wiki pages written by any agent in the sequence are persisted."""
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = {
+            "name": "Team",
+            "coordinator": {
+                "mode": "rules",
+                "routing": {
+                    "researcher": ["research"],
+                    "analyst": ["analyse"],
+                },
+            },
+            "agents": {
+                "researcher": {"model": "m"},
+                "analyst": {"model": "m"},
+            },
+        }
+
+        call_count = {"n": 0}
+
+        def make_provider(model):
+            class _P:
+                async def chat(self, messages, tools=None, temperature=0.7, max_tokens=4096):
+                    call_count["n"] += 1
+                    n = call_count["n"]
+                    if n == 1:
+                        # researcher writes a wiki page
+                        return ProviderResponse(
+                            content="",
+                            tool_calls=[wiki_tool_call(
+                                "fusion-energy", "concept", "Fusion Energy",
+                                ["energy", "physics"], "Fusion energy content.",
+                            )],
+                            finish_reason="tool_calls",
+                            usage=TokenUsage(20, 10),
+                            raw={},
+                        )
+                    elif n == 2:
+                        # tool result acknowledgement
+                        return ProviderResponse(
+                            content="Researcher done.",
+                            tool_calls=[],
+                            finish_reason="stop",
+                            usage=TokenUsage(10, 5),
+                            raw={},
+                        )
+                    else:
+                        return ProviderResponse(
+                            content="Analyst done.",
+                            tool_calls=[],
+                            finish_reason="stop",
+                            usage=TokenUsage(10, 5),
+                            raw={},
+                        )
+            return _P()
+
+        await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=make_provider,
+        )
+
+        page = project_dir / "wiki" / "concepts" / "fusion-energy.md"
+        assert page.exists()
+        assert "Fusion energy content." in page.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
