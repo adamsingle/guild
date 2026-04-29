@@ -1,2 +1,224 @@
-# Milestone 1 — Agent Runtime
-# Implemented in feature/agent-loop
+"""Agent runtime — the agentic loop.
+
+Loads context → calls LLM → executes tool calls → loops until final answer.
+Writes session history (process notes) after each task.
+
+Boundaries:
+  - agent.py calls persistence.load_agent_context() and provider.chat()
+  - agent.py does NOT read files directly or make HTTP calls
+  - agent.py calls tool functions from guild.tools (not persistence directly)
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from guild.persistence import load_agent_context, write_session_history
+from guild.providers import Message, Provider, TokenUsage
+from guild.tools import (
+    append_file,
+    list_files,
+    query_wiki,
+    read_file,
+    search_files,
+    web_search,
+    write_file,
+    write_wiki_page,
+)
+
+
+# ---------------------------------------------------------------------------
+# Result dataclass
+# ---------------------------------------------------------------------------
+
+@dataclass
+class AgentResult:
+    output: str
+    wiki_pages_written: list[str] = field(default_factory=list)
+    tool_calls_made: int = 0
+    usage: TokenUsage = field(default_factory=lambda: TokenUsage(0, 0))
+    session_id: str = ""
+    partial: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Tool registry
+# ---------------------------------------------------------------------------
+
+def _build_tool_registry(project_dir: Path) -> dict:
+    """Return a mapping of tool name → callable with project_dir bound."""
+    wiki_dir = project_dir / "wiki"
+    return {
+        "write_wiki_page": lambda **kw: write_wiki_page(wiki_dir=wiki_dir, **kw),
+        "query_wiki": lambda **kw: query_wiki(wiki_dir=wiki_dir, **kw),
+        "read_file": lambda **kw: read_file(project_root=project_dir, **kw),
+        "list_files": lambda **kw: list_files(project_root=project_dir, **kw),
+        "search_files": lambda **kw: search_files(project_root=project_dir, **kw),
+        "write_file": lambda **kw: write_file(project_root=project_dir, **kw),
+        "append_file": lambda **kw: append_file(project_root=project_dir, **kw),
+        "web_search": lambda **kw: web_search(**kw),  # async — handled specially
+    }
+
+
+async def _execute_tool(name: str, arguments: dict, registry: dict) -> str:
+    """Execute a tool call and return the result as a string."""
+    fn = registry.get(name)
+    if fn is None:
+        return json.dumps({"error": "unknown_tool", "message": f"Tool {name!r} is not registered.", "recoverable": True})
+
+    try:
+        import asyncio
+        result = fn(**arguments)
+        # web_search is a coroutine
+        if asyncio.iscoroutine(result):
+            result = await result
+    except Exception as exc:
+        return json.dumps({"error": "tool_execution_error", "message": str(exc), "recoverable": True})
+
+    if isinstance(result, dict):
+        return json.dumps(result)
+    if isinstance(result, list):
+        return json.dumps(result)
+    return str(result)
+
+
+# ---------------------------------------------------------------------------
+# run_agent
+# ---------------------------------------------------------------------------
+
+async def run_agent(
+    project_dir: Path | str,
+    agent: str,
+    task: str,
+    provider: Provider,
+    max_tool_rounds: int = 20,
+    history_window: int = 20,
+) -> AgentResult:
+    """Run a single agent on a task. Returns AgentResult.
+
+    Agentic loop:
+      1. Assemble context (charter + wiki + history + shared)
+      2. Build system prompt and user message
+      3. Call LLM
+      4. Execute tool calls (if any), send results back → go to 3
+      5. When finish_reason is "stop", write session history and return
+    """
+    root = Path(project_dir)
+    session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    registry = _build_tool_registry(root)
+
+    # --- Assemble context ---
+    ctx = load_agent_context(
+        project_dir=root,
+        agent=agent,
+        task=task,
+        history_window=history_window,
+    )
+
+    # --- Build initial messages ---
+    system_content = _build_system_prompt(ctx)
+    messages: list[Message] = [
+        Message(role="system", content=system_content),
+        Message(role="user", content=task),
+    ]
+
+    # --- Tracking ---
+    total_input = 0
+    total_output = 0
+    wiki_pages_written: list[str] = []
+    tool_calls_made = 0
+    partial = False
+    final_output = ""
+
+    # --- Agentic loop ---
+    for round_num in range(max_tool_rounds + 1):
+        response = await provider.chat(messages)
+        total_input += response.usage.input_tokens
+        total_output += response.usage.output_tokens
+
+        if response.finish_reason != "tool_calls" or not response.tool_calls:
+            final_output = response.content
+            break
+
+        # Max rounds hit — treat as partial result
+        if round_num >= max_tool_rounds:
+            partial = True
+            final_output = response.content or "[max tool rounds reached]"
+            break
+
+        # Add assistant message with tool calls
+        messages.append(Message(role="assistant", content=response.content or ""))
+
+        # Execute each tool call and collect results
+        for tc in response.tool_calls:
+            tool_calls_made += 1
+            result_str = await _execute_tool(tc.name, tc.arguments, registry)
+
+            # Track wiki pages written
+            if tc.name == "write_wiki_page" and "written" in result_str:
+                slug = tc.arguments.get("slug", "")
+                if slug and slug not in wiki_pages_written:
+                    wiki_pages_written.append(slug)
+
+            messages.append(Message(
+                role="tool",
+                content=result_str,
+                tool_call_id=tc.call_id,
+                name=tc.name,
+            ))
+    else:
+        partial = True
+        final_output = "[max tool rounds reached]"
+
+    # --- Write session history ---
+    history_entry = _build_history_entry(task, tool_calls_made, wiki_pages_written, partial)
+    write_session_history(
+        project_dir=root,
+        agent=agent,
+        session_id=session_id,
+        entry=history_entry,
+        window=history_window,
+    )
+
+    return AgentResult(
+        output=final_output,
+        wiki_pages_written=wiki_pages_written,
+        tool_calls_made=tool_calls_made,
+        usage=TokenUsage(input_tokens=total_input, output_tokens=total_output),
+        session_id=session_id,
+        partial=partial,
+    )
+
+
+def _build_system_prompt(ctx) -> str:
+    """Assemble the system prompt from AgentContext."""
+    parts = [ctx.charter]
+
+    if ctx.shared_context.strip():
+        parts.append(f"\n## Project Context\n{ctx.shared_context}")
+
+    if ctx.wiki_pages:
+        wiki_section = "\n## Relevant Knowledge\n"
+        for page in ctx.wiki_pages:
+            wiki_section += f"\n### {page.get('title', page['slug'])} ({page['slug']})\n"
+            wiki_section += page.get("content", "") + "\n"
+        parts.append(wiki_section)
+
+    if ctx.recent_history.strip():
+        parts.append(f"\n## Recent History\n{ctx.recent_history}")
+
+    return "\n".join(parts)
+
+
+def _build_history_entry(task: str, tool_calls: int, wiki_pages: list[str], partial: bool) -> str:
+    lines = [f"Task: {task}"]
+    if partial:
+        lines.append("Status: PARTIAL (max tool rounds reached)")
+    lines.append(f"Tool calls: {tool_calls}")
+    if wiki_pages:
+        lines.append(f"Wiki changes: {', '.join(wiki_pages)}")
+    return "\n".join(lines)
