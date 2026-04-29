@@ -1,0 +1,30 @@
+{
+  "id": "msg_02YGEVEZKhBBDwqouWxZfMN",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_01A09q90qw90lq917835lq9",
+      "name": "write_wiki_page",
+      "input": {
+        "slug": "test-entity",
+        "type": "entity",
+        "metadata": {
+          "title": "Test Entity",
+          "tags": ["test"],
+          "status": "active",
+          "confidence": "high"
+        },
+        "content": "This is a test entity page."
+      }
+    }
+  ],
+  "model": "claude-haiku-4-5",
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 45,
+    "output_tokens": 28
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "functionCall": {
+              "name": "write_wiki_page",
+              "args": {
+                "slug": "test-entity",
+                "type": "entity",
+                "metadata": {
+                  "title": "Test Entity",
+                  "tags": ["test"],
+                  "status": "active",
+                  "confidence": "high"
+                },
+                "content": "This is a test entity page."
+              }
+            }
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 45,
+    "candidatesTokenCount": 28,
+    "totalTokenCount": 73
+  }
+}
