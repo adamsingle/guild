@@ -1,0 +1,31 @@
+{
+  "id": "chatcmpl-def456",
+  "object": "chat.completion",
+  "created": 1714386001,
+  "model": "gpt-4o",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_abc123",
+            "type": "function",
+            "function": {
+              "name": "write_wiki_page",
+              "arguments": "{\"slug\": \"test-entity\", \"type\": \"entity\", \"metadata\": {\"title\": \"Test Entity\", \"tags\": [\"test\"], \"status\": \"active\", \"confidence\": \"high\"}, \"content\": \"This is a test entity page.\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 45,
+    "completion_tokens": 28,
+    "total_tokens": 73
+  }
+}
