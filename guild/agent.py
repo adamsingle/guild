@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from guild.persistence import load_agent_context, write_session_history
 from guild.providers import Message, Provider, ToolDef, TokenUsage
@@ -152,6 +152,14 @@ async def _execute_tool(name: str, arguments: dict, registry: dict) -> str:
 # run_agent
 # ---------------------------------------------------------------------------
 
+EventCallback = Callable[[str, dict], None]
+
+
+def _emit(on_event: EventCallback | None, event_type: str, data: dict) -> None:
+    if on_event is not None:
+        on_event(event_type, data)
+
+
 async def run_agent(
     project_dir: Path | str,
     agent: str,
@@ -159,19 +167,22 @@ async def run_agent(
     provider: Provider,
     max_tool_rounds: int = 20,
     history_window: int = 20,
+    on_event: EventCallback | None = None,
 ) -> AgentResult:
     """Run a single agent on a task. Returns AgentResult.
 
-    Agentic loop:
-      1. Assemble context (charter + wiki + history + shared)
-      2. Build system prompt and user message
-      3. Call LLM
-      4. Execute tool calls (if any), send results back → go to 3
-      5. When finish_reason is "stop", write session history and return
+    on_event is called with (event_type, data) at each step:
+      llm_call      {"round": int, "message_count": int}
+      llm_response  {"round": int, "content": str, "finish_reason": str,
+                     "tool_calls": int, "input_tokens": int, "output_tokens": int}
+      tool_call     {"round": int, "name": str, "arguments": dict}
+      tool_result   {"round": int, "name": str, "result": str}
+      error         {"message": str}
     """
     root = Path(project_dir)
     session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     registry = _build_tool_registry(root)
+    log_lines: list[str] = [f"Task: {task}", f"Agent: {agent}", f"Session: {session_id}", ""]
 
     # --- Assemble context ---
     ctx = load_agent_context(
@@ -180,6 +191,7 @@ async def run_agent(
         task=task,
         history_window=history_window,
     )
+    log_lines.append(f"Wiki pages loaded: {len(ctx.wiki_pages)}")
 
     # --- Build initial messages ---
     system_content = _build_system_prompt(ctx)
@@ -198,24 +210,47 @@ async def run_agent(
 
     # --- Agentic loop ---
     for round_num in range(max_tool_rounds + 1):
+        _emit(on_event, "llm_call", {"round": round_num, "message_count": len(messages)})
+        log_lines.append(f"\n--- Round {round_num} | {len(messages)} messages ---")
+
         response = await provider.chat(messages, tools=_TOOL_DEFS)
         total_input += response.usage.input_tokens
         total_output += response.usage.output_tokens
 
+        _emit(on_event, "llm_response", {
+            "round": round_num,
+            "content": response.content,
+            "finish_reason": response.finish_reason,
+            "tool_calls": len(response.tool_calls),
+            "input_tokens": response.usage.input_tokens,
+            "output_tokens": response.usage.output_tokens,
+        })
+        log_lines.append(
+            f"LLM → finish_reason={response.finish_reason}  "
+            f"tool_calls={len(response.tool_calls)}  "
+            f"tokens={response.usage.input_tokens}in/{response.usage.output_tokens}out"
+        )
+
         # Provider error (network down, model 404, etc.) — surface as partial
         if response.finish_reason == "error":
+            msg = f"[provider error: {response.raw.get('error', 'unknown')}]"
             partial = True
-            final_output = f"[provider error: {response.raw.get('error', 'unknown')}]"
+            final_output = msg
+            _emit(on_event, "error", {"message": msg})
+            log_lines.append(f"ERROR: {msg}")
             break
 
         if response.finish_reason != "tool_calls" or not response.tool_calls:
             final_output = response.content
+            if response.content:
+                log_lines.append(f"Final response ({len(response.content)} chars)")
             break
 
         # Max rounds hit — treat as partial result
         if round_num >= max_tool_rounds:
             partial = True
             final_output = response.content or "[max tool rounds reached]"
+            log_lines.append("PARTIAL: max tool rounds reached")
             break
 
         # Add assistant message with tool calls
@@ -224,7 +259,24 @@ async def run_agent(
         # Execute each tool call and collect results
         for tc in response.tool_calls:
             tool_calls_made += 1
+            _emit(on_event, "tool_call", {
+                "round": round_num,
+                "name": tc.name,
+                "arguments": tc.arguments,
+            })
+            # Summarise args for log (avoid dumping huge content fields)
+            arg_summary = {k: (v if not isinstance(v, str) or len(v) < 80 else v[:77] + "...")
+                           for k, v in tc.arguments.items()}
+            log_lines.append(f"  → tool_call: {tc.name}({json.dumps(arg_summary, ensure_ascii=False)})")
+
             result_str = await _execute_tool(tc.name, tc.arguments, registry)
+
+            _emit(on_event, "tool_result", {
+                "round": round_num,
+                "name": tc.name,
+                "result": result_str,
+            })
+            log_lines.append(f"     result: {result_str[:120]}")
 
             # Track wiki pages written
             if tc.name == "write_wiki_page" and "written" in result_str:
@@ -241,8 +293,17 @@ async def run_agent(
     else:
         partial = True
         final_output = "[max tool rounds reached]"
+        log_lines.append("PARTIAL: max tool rounds reached")
 
-    # --- Write session history ---
+    log_lines += [
+        "",
+        f"Total tokens: {total_input} in / {total_output} out",
+        f"Tool calls made: {tool_calls_made}",
+        f"Wiki pages written: {', '.join(wiki_pages_written) or 'none'}",
+        f"Partial: {partial}",
+    ]
+
+    # --- Write session history (process notes) ---
     history_entry = _build_history_entry(task, tool_calls_made, wiki_pages_written, partial)
     write_session_history(
         project_dir=root,
@@ -252,6 +313,9 @@ async def run_agent(
         window=history_window,
     )
 
+    # --- Write detailed session log ---
+    _write_session_log(root, session_id, "\n".join(log_lines))
+
     return AgentResult(
         output=final_output,
         wiki_pages_written=wiki_pages_written,
@@ -260,6 +324,12 @@ async def run_agent(
         session_id=session_id,
         partial=partial,
     )
+
+
+def _write_session_log(root: Path, session_id: str, content: str) -> None:
+    log_dir = root / ".guild" / "log"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / f"session-{session_id}.md").write_text(content, encoding="utf-8")
 
 
 def _build_system_prompt(ctx) -> str:

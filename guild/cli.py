@@ -269,9 +269,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if isinstance(max_tool_rounds, dict):
         max_tool_rounds = 20
 
-    if args.verbose:
-        print(f"[guild] Running agent: {agent_name} ({model_str})")
-        print(f"[guild] Task: {args.task}")
+    on_event = _make_verbose_handler(agent_name, model_str, args.task) if args.verbose else None
 
     try:
         result = asyncio.run(
@@ -281,6 +279,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 task=args.task,
                 provider=provider,
                 max_tool_rounds=int(max_tool_rounds),
+                on_event=on_event,
             )
         )
     except Exception as exc:
@@ -289,35 +288,46 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     print(result.output)
 
-    if args.verbose and result.wiki_pages_written:
-        print(f"\n[guild] Wiki pages written: {', '.join(result.wiki_pages_written)}")
     if args.verbose:
+        print(f"\n[guild] Session log: .guild/log/session-{result.session_id}.md")
         print(f"[guild] Tokens: {result.usage.input_tokens} in / {result.usage.output_tokens} out")
+        if result.wiki_pages_written:
+            print(f"[guild] Wiki pages written: {', '.join(result.wiki_pages_written)}")
     if result.partial:
-        print("[guild] Warning: max tool rounds reached — partial result.", file=sys.stderr)
-
-    # Write session log
-    _write_session_log(project_dir, result, agent_name, args.task)
+        print("[guild] Warning: partial result — check session log.", file=sys.stderr)
 
     return 0
 
 
-def _write_session_log(project_dir: Path, result: Any, agent: str, task: str) -> None:
-    log_dir = project_dir / ".guild" / "log"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"session-{result.session_id}.md"
-    content = (
-        f"# Session {result.session_id}\n\n"
-        f"## Task\n{task}\n\n"
-        f"## Agent Activity\n"
-        f"### {agent}\n"
-        f"Wiki writes: {', '.join(result.wiki_pages_written) or 'none'}\n"
-        f"Tool calls: {result.tool_calls_made}\n"
-        f"Response: {result.output}\n\n"
-        f"## Token Usage\n"
-        f"Input: {result.usage.input_tokens} | Output: {result.usage.output_tokens}\n"
-    )
-    log_path.write_text(content, encoding="utf-8")
+def _make_verbose_handler(agent: str, model: str, task: str):
+    """Return an on_event callback that prints live progress to stdout."""
+    print(f"[guild] Agent: {agent} ({model})")
+    print(f"[guild] Task:  {task}")
+    print()
+
+    def handle(event_type: str, data: dict) -> None:
+        if event_type == "llm_call":
+            print(f"[guild] Calling LLM (round {data['round']}, {data['message_count']} messages)...")
+        elif event_type == "llm_response":
+            n_tools = data["tool_calls"]
+            tokens = f"{data['input_tokens']}in/{data['output_tokens']}out"
+            if n_tools:
+                print(f"[guild] LLM -> {n_tools} tool call(s)  [{tokens}]")
+            else:
+                preview = data["content"][:80].replace("\n", " ")
+                print(f"[guild] LLM -> \"{preview}{'...' if len(data['content']) > 80 else ''}\"  [{tokens}]")
+        elif event_type == "tool_call":
+            name = data["name"]
+            slug = data["arguments"].get("slug", "")
+            detail = f" slug={slug!r}" if slug else ""
+            print(f"[guild]   -> {name}({detail.strip()})")
+        elif event_type == "tool_result":
+            result = data["result"][:100].replace("\n", " ")
+            print(f"[guild]      {result}")
+        elif event_type == "error":
+            print(f"[guild] ERROR: {data['message']}", file=sys.stderr)
+
+    return handle
 
 
 # ---------------------------------------------------------------------------
