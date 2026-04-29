@@ -178,3 +178,50 @@ class TestGuildRun:
         assert result.returncode == 0
         history = (project_dir / ".guild" / "agents" / "analyst.history.md").read_text(encoding="utf-8")
         assert "Analyse data" in history
+
+    def test_run_writes_decisions_file(self, project_dir):
+        run_guild(["init", "--name", "Team", "--agents", "researcher"], cwd=project_dir)
+        self._write_guild_yaml(project_dir)
+        run_guild(["run", "Test task", "--mock"], cwd=project_dir)
+        decisions_path = project_dir / ".guild" / "shared" / "decisions.md"
+        assert decisions_path.exists()
+        text = decisions_path.read_text(encoding="utf-8")
+        assert "researcher" in text
+
+    def test_run_invalid_agent_flag_exits_nonzero(self, project_dir):
+        run_guild(["init", "--name", "Team", "--agents", "researcher"], cwd=project_dir)
+        self._write_guild_yaml(project_dir)
+        result = run_guild(
+            ["run", "Test", "--agent", "nonexistent", "--mock"],
+            cwd=project_dir,
+        )
+        assert result.returncode != 0
+
+
+# ---------------------------------------------------------------------------
+# guild init — team.md (Milestone 2)
+# ---------------------------------------------------------------------------
+
+class TestGuildInitTeamMd:
+    def test_init_creates_team_md(self, project_dir):
+        result = run_guild(
+            ["init", "--name", "My Team", "--agents", "researcher,analyst"],
+            cwd=project_dir,
+        )
+        assert result.returncode == 0
+        assert (project_dir / ".guild" / "team.md").exists()
+
+    def test_team_md_contains_team_name(self, project_dir):
+        run_guild(["init", "--name", "Research Team", "--agents", "researcher"], cwd=project_dir)
+        text = (project_dir / ".guild" / "team.md").read_text(encoding="utf-8")
+        assert "Research Team" in text
+
+    def test_team_md_lists_agents(self, project_dir):
+        run_guild(
+            ["init", "--name", "Team", "--agents", "researcher,analyst,editor"],
+            cwd=project_dir,
+        )
+        text = (project_dir / ".guild" / "team.md").read_text(encoding="utf-8")
+        assert "researcher" in text
+        assert "analyst" in text
+        assert "editor" in text

@@ -177,7 +177,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     agents = [a.strip() for a in args.agents.split(",")] if args.agents else []
     model = args.model or "ollama/gemma4:26b"
 
-    from guild.persistence import init_project
+    from guild.persistence import init_project, write_team_md
     init_project(project_dir, agents=agents)
 
     # Write guild.yaml (only if it doesn't exist)
@@ -186,6 +186,10 @@ def cmd_init(args: argparse.Namespace) -> int:
         _write_guild_yaml(yaml_path, name=name, agents=agents, model=model)
     else:
         print(f"guild.yaml already exists — skipping.")
+
+    # Write team.md with agent roster
+    agents_config = {a: {"model": model} for a in agents} if agents else {"assistant": {"model": model}}
+    write_team_md(project_dir, team_name=name, agents_config=agents_config)
 
     print(f"Guild initialized: {name}")
     if agents:
@@ -236,94 +240,98 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("Error: no agents defined in guild.yaml", file=sys.stderr)
         return 1
 
-    # Determine which agent to use
-    if args.agent:
-        agent_name = args.agent
-        if agent_name not in agents_config:
-            print(f"Error: agent {agent_name!r} not found in guild.yaml", file=sys.stderr)
-            return 1
-    else:
-        agent_name = next(iter(agents_config))
+    # Validate --agent override if supplied
+    if args.agent and args.agent not in agents_config:
+        print(f"Error: agent {args.agent!r} not found in guild.yaml", file=sys.stderr)
+        return 1
 
-    agent_cfg = agents_config[agent_name]
-    model_str = agent_cfg.get("model", "ollama/gemma4:26b")
-
-    # Build provider
+    # Build provider factory
     if args.mock:
-        provider = _MockProvider()
+        def make_provider(model_str: str):
+            return _MockProvider()
     else:
         from guild.providers import get_provider
-        try:
-            provider = get_provider(model_str)
-        except (ValueError, ImportError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+        def make_provider(model_str: str):
+            return get_provider(model_str)
 
     # Ensure project is initialised
     from guild.persistence import init_project
     init_project(project_dir, agents=list(agents_config.keys()))
 
-    # Run the agent
-    from guild.agent import run_agent
-    max_tool_rounds = config.get("settings", {}).get("max_tool_rounds", 20)
+    # Route through coordinator
+    from guild.coordinator import run_team
+    settings = config.get("settings", {})
+    max_tool_rounds = settings.get("max_tool_rounds", 20)
+    history_window = settings.get("history_window", 20)
     if isinstance(max_tool_rounds, dict):
         max_tool_rounds = 20
+    if isinstance(history_window, dict):
+        history_window = 20
 
-    on_event = _make_verbose_handler(agent_name, model_str, args.task) if args.verbose else None
+    on_event = _make_verbose_handler(args.task) if args.verbose else None
 
     try:
         result = asyncio.run(
-            run_agent(
+            run_team(
                 project_dir=project_dir,
-                agent=agent_name,
                 task=args.task,
-                provider=provider,
+                config=config,
+                make_provider=make_provider,
+                agent_override=args.agent,
                 max_tool_rounds=int(max_tool_rounds),
+                history_window=int(history_window),
                 on_event=on_event,
             )
         )
     except Exception as exc:
-        print(f"Error running agent: {exc}", file=sys.stderr)
+        print(f"Error running team: {exc}", file=sys.stderr)
         return 1
 
     print(result.output)
 
     if args.verbose:
-        print(f"\n[guild] Session log: .guild/log/session-{result.session_id}.md")
+        print(f"\n[guild] Session: {result.session_id}")
+        print(f"[guild] Agents used: {', '.join(result.agents_used)}")
         print(f"[guild] Tokens: {result.usage.input_tokens} in / {result.usage.output_tokens} out")
-        if result.wiki_pages_written:
-            print(f"[guild] Wiki pages written: {', '.join(result.wiki_pages_written)}")
     if result.partial:
         print("[guild] Warning: partial result — check session log.", file=sys.stderr)
 
     return 0
 
 
-def _make_verbose_handler(agent: str, model: str, task: str):
+def _make_verbose_handler(task: str):
     """Return an on_event callback that prints live progress to stdout."""
-    print(f"[guild] Agent: {agent} ({model})")
-    print(f"[guild] Task:  {task}")
+    print(f"[guild] Task: {task}")
     print()
 
     def handle(event_type: str, data: dict) -> None:
-        if event_type == "llm_call":
-            print(f"[guild] Calling LLM (round {data['round']}, {data['message_count']} messages)...")
+        if event_type == "coordinator_route":
+            agents = ", ".join(data["agents"])
+            print(f"[guild] Routing ({data['mode']}): {agents}")
+        elif event_type == "coordinator_start":
+            idx = data["index"] + 1
+            total = data["total"]
+            print(f"\n[guild] Agent {idx}/{total}: {data['agent']}")
+        elif event_type == "coordinator_done":
+            print(f"[guild] Agent {data['agent']} done ({data['output_len']} chars)")
+        elif event_type == "llm_call":
+            print(f"[guild]   LLM call (round {data['round']}, {data['message_count']} messages)...")
         elif event_type == "llm_response":
             n_tools = data["tool_calls"]
             tokens = f"{data['input_tokens']}in/{data['output_tokens']}out"
             if n_tools:
-                print(f"[guild] LLM -> {n_tools} tool call(s)  [{tokens}]")
+                print(f"[guild]   LLM -> {n_tools} tool call(s)  [{tokens}]")
             else:
                 preview = data["content"][:80].replace("\n", " ")
-                print(f"[guild] LLM -> \"{preview}{'...' if len(data['content']) > 80 else ''}\"  [{tokens}]")
+                print(f"[guild]   LLM -> \"{preview}{'...' if len(data['content']) > 80 else ''}\"  [{tokens}]")
         elif event_type == "tool_call":
             name = data["name"]
             slug = data["arguments"].get("slug", "")
             detail = f" slug={slug!r}" if slug else ""
-            print(f"[guild]   -> {name}({detail.strip()})")
+            print(f"[guild]     -> {name}({detail.strip()})")
         elif event_type == "tool_result":
             result = data["result"][:100].replace("\n", " ")
-            print(f"[guild]      {result}")
+            print(f"[guild]        {result}")
         elif event_type == "error":
             print(f"[guild] ERROR: {data['message']}", file=sys.stderr)
 
