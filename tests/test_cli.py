@@ -113,6 +113,23 @@ class TestGuildYamlParsing:
         assert config["agents"]["researcher"]["model"] == "ollama/qwen2.5:14b"
         assert "analyst" in config["agents"]
 
+    def test_routing_keywords_parsed_as_list(self, project_dir):
+        from guild.cli import load_guild_yaml
+        (project_dir / "guild.yaml").write_text(
+            'name: T\ncoordinator:\n  mode: rules\n  routing:\n'
+            '    researcher: ["research", "find"]\n'
+            '    analyst: ["analyse", "summarise"]\n'
+            'agents:\n  researcher:\n    model: m\n  analyst:\n    model: m\n',
+            encoding="utf-8",
+        )
+        config = load_guild_yaml(project_dir / "guild.yaml")
+        routing = config["coordinator"]["routing"]
+        assert isinstance(routing["researcher"], list), "routing keywords must be a list, not a string"
+        assert "research" in routing["researcher"]
+        assert "find" in routing["researcher"]
+        assert isinstance(routing["analyst"], list)
+        assert "summarise" in routing["analyst"]
+
 
 # ---------------------------------------------------------------------------
 # guild run (mocked provider — no live API calls)

@@ -137,6 +137,11 @@ def _coerce_value(val: str) -> Any:
         return True
     if val.lower() == "false":
         return False
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        if not inner:
+            return []
+        return [item.strip().strip('"').strip("'") for item in inner.split(",") if item.strip()]
     try:
         return int(val)
     except ValueError:
