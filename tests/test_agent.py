@@ -346,6 +346,119 @@ class TestRunAgentWikiIntegration:
 
 
 # ---------------------------------------------------------------------------
+# on_event callback
+# ---------------------------------------------------------------------------
+
+class TestOnEvent:
+    @pytest.mark.asyncio
+    async def test_llm_call_event_fired(self, project_dir):
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(return_value=_make_response("Done."))
+        events = []
+
+        await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Do something",
+            provider=mock_provider,
+            on_event=lambda t, d: events.append((t, d)),
+        )
+
+        types = [e[0] for e in events]
+        assert "llm_call" in types
+
+    @pytest.mark.asyncio
+    async def test_tool_call_event_fired(self, project_dir):
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(side_effect=[
+            _make_tool_call_response("write_wiki_page", {
+                "slug": "evt-page",
+                "type": "entity",
+                "metadata": {"title": "E", "tags": [], "status": "active", "confidence": "high"},
+                "content": "Body.",
+            }),
+            _make_response("Done."),
+        ])
+        events = []
+
+        await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Write page",
+            provider=mock_provider,
+            on_event=lambda t, d: events.append((t, d)),
+        )
+
+        tool_events = [e for e in events if e[0] == "tool_call"]
+        assert len(tool_events) == 1
+        assert tool_events[0][1]["name"] == "write_wiki_page"
+
+    @pytest.mark.asyncio
+    async def test_tool_result_event_fired(self, project_dir):
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(side_effect=[
+            _make_tool_call_response("write_wiki_page", {
+                "slug": "evt-page",
+                "type": "entity",
+                "metadata": {"title": "E", "tags": [], "status": "active", "confidence": "high"},
+                "content": "Body.",
+            }),
+            _make_response("Done."),
+        ])
+        events = []
+
+        await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Write page",
+            provider=mock_provider,
+            on_event=lambda t, d: events.append((t, d)),
+        )
+
+        result_events = [e for e in events if e[0] == "tool_result"]
+        assert len(result_events) == 1
+        assert "name" in result_events[0][1]
+        assert "result" in result_events[0][1]
+
+    @pytest.mark.asyncio
+    async def test_final_response_event_fired(self, project_dir):
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(return_value=_make_response("Final answer."))
+        events = []
+
+        await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Do something",
+            provider=mock_provider,
+            on_event=lambda t, d: events.append((t, d)),
+        )
+
+        response_events = [e for e in events if e[0] == "llm_response"]
+        assert len(response_events) == 1
+        assert response_events[0][1]["content"] == "Final answer."
+
+    @pytest.mark.asyncio
+    async def test_no_on_event_does_not_crash(self, project_dir):
+        """on_event=None is the default — must not raise."""
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(return_value=_make_response("Done."))
+
+        result = await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Do something",
+            provider=mock_provider,
+        )
+        assert result.output == "Done."
+
+
+# ---------------------------------------------------------------------------
 # Regression tests
 # ---------------------------------------------------------------------------
 
