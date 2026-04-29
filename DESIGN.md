@@ -1164,3 +1164,6 @@ Linux/Mac-first. `pathlib.Path` throughout (no `os.path` string joins). File loc
 
 **Q7 — Front matter auto-fill defaults** *(Milestone 1)*
 When front matter fields are missing on a `write_wiki_page` call, auto-fill: `status: unverified`, `confidence: speculative`, `tags: []`, `related: []`. Log the warning. This is the agreed behaviour (D012) but the exact auto-fill values should be validated against real agent output before finalising.
+
+**Q8 — LLM-assisted team creation** *(post-Milestone 4)*
+Currently users must write `guild.yaml` by hand or use `guild init` flags, which produces a single-agent config with no routing rules. The Milestone 4 interactive wizard improves this, but a more powerful option is an LLM-assisted creation flow: `guild create "I need a team that researches topics and writes summaries"` — the LLM knows the `guild.yaml` schema and generates a complete, ready-to-run config from a natural language description, including agent names, models, and routing keywords. This would sit naturally between M4 (CLI polish) and M5 (reference use case). Deferred until M4 interactive wizard is in place to understand what gaps remain.
