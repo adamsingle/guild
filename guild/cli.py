@@ -175,7 +175,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     project_dir = Path.cwd()
     name = args.name or "My Team"
     agents = [a.strip() for a in args.agents.split(",")] if args.agents else []
-    model = args.model or "ollama/qwen2.5:14b"
+    model = args.model or "ollama/gemma4:26b"
 
     from guild.persistence import init_project
     init_project(project_dir, agents=agents)
@@ -246,7 +246,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         agent_name = next(iter(agents_config))
 
     agent_cfg = agents_config[agent_name]
-    model_str = agent_cfg.get("model", "ollama/qwen2.5:14b")
+    model_str = agent_cfg.get("model", "ollama/gemma4:26b")
 
     # Build provider
     if args.mock:

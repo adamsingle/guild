@@ -343,3 +343,64 @@ class TestRunAgentWikiIntegration:
             provider=mock_provider,
         )
         assert "new-entity" in result.wiki_pages_written
+
+
+# ---------------------------------------------------------------------------
+# Regression tests
+# ---------------------------------------------------------------------------
+
+class TestRegressions:
+    @pytest.mark.asyncio
+    async def test_tools_passed_to_provider_so_llm_knows_they_exist(self, project_dir):
+        """Regression: provider.chat() must receive the tools list.
+
+        Without this, the LLM has no idea write_wiki_page exists and will
+        respond in prose instead of calling the tool.
+        """
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(return_value=_make_response("Done."))
+
+        await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Write a wiki page about compound interest",
+            provider=mock_provider,
+        )
+
+        call_kwargs = mock_provider.chat.call_args
+        # tools must be passed as the second positional arg or as keyword
+        tools_arg = (
+            call_kwargs[0][1] if len(call_kwargs[0]) > 1
+            else call_kwargs[1].get("tools")
+        )
+        assert tools_arg is not None, "tools must be passed to provider.chat()"
+        assert len(tools_arg) > 0, "tools list must not be empty"
+        tool_names = [t.name for t in tools_arg]
+        assert "write_wiki_page" in tool_names
+
+    @pytest.mark.asyncio
+    async def test_provider_error_response_surfaces_as_partial(self, project_dir):
+        """Regression: a provider error (network down, model 404) must set
+        partial=True so callers know something went wrong, rather than silently
+        returning an empty output with partial=False.
+        """
+        init_project(project_dir, agents=["researcher"])
+        mock_provider = AsyncMock()
+        mock_provider.chat = AsyncMock(return_value=ProviderResponse(
+            content="",
+            tool_calls=[],
+            finish_reason="error",
+            usage=TokenUsage(0, 0),
+            raw={"error": "connection refused"},
+        ))
+
+        result = await run_agent(
+            project_dir=project_dir,
+            agent="researcher",
+            task="Do something",
+            provider=mock_provider,
+        )
+
+        assert result.partial is True, "error responses must set partial=True"
+        assert result.output, "error responses must populate output with an error message"
