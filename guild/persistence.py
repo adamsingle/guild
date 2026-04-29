@@ -349,3 +349,65 @@ def _load_relevant_wiki_pages(wiki_dir: Path, task: str) -> list[dict]:
                 relevant.append({**entry, "content": content})
 
     return relevant
+
+
+# ---------------------------------------------------------------------------
+# write_decision
+# ---------------------------------------------------------------------------
+
+def write_decision(
+    project_dir: Path | str,
+    session_id: str,
+    task: str,
+    agents_used: list[str],
+    agent_outputs: dict[str, str],
+) -> None:
+    """Append a decision entry to .guild/shared/decisions.md."""
+    root = Path(project_dir)
+    decisions_path = root / ".guild" / "shared" / "decisions.md"
+    decisions_path.parent.mkdir(parents=True, exist_ok=True)
+
+    task_summary = task[:80] + "..." if len(task) > 80 else task
+    lines = [f"\n## {session_id} — {task_summary}"]
+    for agent in agents_used:
+        output = agent_outputs.get(agent, "")
+        word_count = len(output.split())
+        lines.append(f"- Agent: {agent} | Output: {word_count} words")
+
+    entry = "\n".join(lines) + "\n"
+    existing = decisions_path.read_text(encoding="utf-8") if decisions_path.exists() else ""
+    _atomic_write(decisions_path, existing + entry)
+
+
+# ---------------------------------------------------------------------------
+# write_team_md
+# ---------------------------------------------------------------------------
+
+def write_team_md(
+    project_dir: Path | str,
+    team_name: str,
+    agents_config: dict,
+) -> None:
+    """Write .guild/team.md with the human-readable team roster."""
+    import datetime as _dt
+    root = Path(project_dir)
+    team_path = root / ".guild" / "team.md"
+    team_path.parent.mkdir(parents=True, exist_ok=True)
+
+    date_str = _dt.date.today().isoformat()
+    lines = [
+        f"# {team_name}",
+        "",
+        f"Generated: {date_str}",
+        "",
+        "## Agents",
+        "",
+        "| Agent | Model | Tools |",
+        "|-------|-------|-------|",
+    ]
+    for agent_name, cfg in agents_config.items():
+        model = cfg.get("model", "—")
+        tools = ", ".join(cfg.get("tools", ["write_wiki_page", "query_wiki", "read_file", "web_search"]))
+        lines.append(f"| {agent_name} | {model} | {tools} |")
+
+    _atomic_write(team_path, "\n".join(lines) + "\n")
