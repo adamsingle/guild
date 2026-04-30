@@ -124,11 +124,26 @@ _TOOL_DEFS = [
 ]
 
 
-def _build_tool_registry(project_dir: Path) -> dict:
-    """Return a mapping of tool name → callable with project_dir bound."""
+def _build_tool_registry(project_dir: Path, wiki_write_lock: "asyncio.Lock | None" = None) -> dict:
+    """Return a mapping of tool name → callable with project_dir bound.
+
+    wiki_write_lock: when provided (parallel execution), write_wiki_page acquires
+    the lock before writing so concurrent agents don't corrupt the same page.
+    """
+    import asyncio as _asyncio
+
     wiki_dir = project_dir / "wiki"
+
+    if wiki_write_lock is not None:
+        async def _locked_write_wiki_page(**kw):
+            async with wiki_write_lock:
+                return write_wiki_page(wiki_dir=wiki_dir, **kw)
+        write_wiki_fn = _locked_write_wiki_page
+    else:
+        write_wiki_fn = lambda **kw: write_wiki_page(wiki_dir=wiki_dir, **kw)
+
     return {
-        "write_wiki_page": lambda **kw: write_wiki_page(wiki_dir=wiki_dir, **kw),
+        "write_wiki_page": write_wiki_fn,
         "query_wiki": lambda **kw: query_wiki(wiki_dir=wiki_dir, **kw),
         "read_file": lambda **kw: read_file(project_root=project_dir, **kw),
         "list_files": lambda **kw: list_files(project_root=project_dir, **kw),
@@ -182,8 +197,12 @@ async def run_agent(
     max_tool_rounds: int = 20,
     history_window: int = 20,
     on_event: EventCallback | None = None,
+    wiki_write_lock: "asyncio.Lock | None" = None,
 ) -> AgentResult:
     """Run a single agent on a task. Returns AgentResult.
+
+    wiki_write_lock: optional asyncio.Lock shared across parallel agents to
+      serialise write_wiki_page calls and prevent content conflicts.
 
     on_event is called with (event_type, data) at each step:
       llm_call      {"round": int, "message_count": int}
@@ -193,9 +212,11 @@ async def run_agent(
       tool_result   {"round": int, "name": str, "result": str}
       error         {"message": str}
     """
+    import asyncio
+
     root = Path(project_dir)
     session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    registry = _build_tool_registry(root)
+    registry = _build_tool_registry(root, wiki_write_lock=wiki_write_lock)
     log_lines: list[str] = [f"Task: {task}", f"Agent: {agent}", f"Session: {session_id}", ""]
 
     # --- Assemble context ---
