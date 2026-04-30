@@ -29,6 +29,7 @@ class Message:
     content: str
     tool_call_id: str | None = None   # populated for role="tool" result messages
     name: str | None = None           # tool name for role="tool" messages
+    tool_calls: list["ToolCall"] | None = None  # populated for role="assistant" messages that made tool calls
 
 
 @dataclass
@@ -168,6 +169,14 @@ class OllamaProvider(Provider):
         d: dict[str, Any] = {"role": m.role, "content": m.content}
         if m.tool_call_id:
             d["tool_call_id"] = m.tool_call_id
+        if m.tool_calls:
+            d["tool_calls"] = [
+                {
+                    "type": "function",
+                    "function": {"name": tc.name, "arguments": tc.arguments},
+                }
+                for tc in m.tool_calls
+            ]
         return d
 
     @staticmethod
@@ -468,7 +477,22 @@ class OpenAIProvider(Provider):
 
     @staticmethod
     def _serialise_message(m: Message) -> dict:
-        return {"role": m.role, "content": m.content}
+        d: dict[str, Any] = {"role": m.role, "content": m.content}
+        if m.tool_call_id:
+            d["tool_call_id"] = m.tool_call_id
+        if m.tool_calls:
+            d["tool_calls"] = [
+                {
+                    "id": tc.call_id or f"call_{i}",
+                    "type": "function",
+                    "function": {
+                        "name": tc.name,
+                        "arguments": json.dumps(tc.arguments),
+                    },
+                }
+                for i, tc in enumerate(m.tool_calls)
+            ]
+        return d
 
     @staticmethod
     def _serialise_tool(t: ToolDef) -> dict:
