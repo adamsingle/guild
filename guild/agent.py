@@ -198,6 +198,7 @@ async def run_agent(
     history_window: int = 20,
     on_event: EventCallback | None = None,
     wiki_write_lock: "asyncio.Lock | None" = None,
+    extra_tools: list | None = None,
 ) -> AgentResult:
     """Run a single agent on a task. Returns AgentResult.
 
@@ -217,6 +218,16 @@ async def run_agent(
     root = Path(project_dir)
     session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     registry = _build_tool_registry(root, wiki_write_lock=wiki_write_lock)
+
+    # Merge in any caller-registered custom tools
+    extra_tool_defs: list[ToolDef] = []
+    if extra_tools:
+        for fn in extra_tools:
+            tool_def = getattr(fn, "_guild_tool_def", None)
+            if tool_def is not None:
+                extra_tool_defs.append(tool_def)
+                registry[tool_def.name] = fn
+
     log_lines: list[str] = [f"Task: {task}", f"Agent: {agent}", f"Session: {session_id}", ""]
 
     # --- Assemble context ---
@@ -248,7 +259,8 @@ async def run_agent(
         _emit(on_event, "llm_call", {"round": round_num, "message_count": len(messages)})
         log_lines.append(f"\n--- Round {round_num} | {len(messages)} messages ---")
 
-        response = await provider.chat(messages, tools=_TOOL_DEFS)
+        active_tool_defs = _TOOL_DEFS + extra_tool_defs
+        response = await provider.chat(messages, tools=active_tool_defs)
         total_input += response.usage.input_tokens
         total_output += response.usage.output_tokens
 
