@@ -21,6 +21,7 @@ from guild.persistence import load_agent_context, write_session_history
 from guild.providers import Message, Provider, ToolDef, TokenUsage
 from guild.tools import (
     append_file,
+    fetch_url,
     list_files,
     query_wiki,
     read_file,
@@ -98,7 +99,7 @@ _TOOL_DEFS = [
     ),
     ToolDef(
         name="web_search",
-        description="Search the web and return a list of results.",
+        description="Search the web and return a list of results with titles, URLs, and snippets.",
         parameters={
             "type": "object",
             "properties": {
@@ -106,6 +107,18 @@ _TOOL_DEFS = [
                 "num_results": {"type": "integer", "default": 5},
             },
             "required": ["query"],
+        },
+    ),
+    ToolDef(
+        name="fetch_url",
+        description="Fetch a web page and return its full text content. Use after web_search to read the actual content of a promising result.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Full URL including https://"},
+                "max_chars": {"type": "integer", "default": 8000, "description": "Maximum characters to return"},
+            },
+            "required": ["url"],
         },
     ),
 ]
@@ -123,6 +136,7 @@ def _build_tool_registry(project_dir: Path) -> dict:
         "write_file": lambda **kw: write_file(project_root=project_dir, **kw),
         "append_file": lambda **kw: append_file(project_root=project_dir, **kw),
         "web_search": lambda **kw: web_search(**kw),  # async — handled specially
+        "fetch_url": lambda **kw: fetch_url(**kw),
     }
 
 
@@ -253,8 +267,12 @@ async def run_agent(
             log_lines.append("PARTIAL: max tool rounds reached")
             break
 
-        # Add assistant message with tool calls
-        messages.append(Message(role="assistant", content=response.content or ""))
+        # Add assistant message — must include tool_calls so providers can match results
+        messages.append(Message(
+            role="assistant",
+            content=response.content or "",
+            tool_calls=response.tool_calls or None,
+        ))
 
         # Execute each tool call and collect results
         for tc in response.tool_calls:
