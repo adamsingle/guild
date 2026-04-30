@@ -2,7 +2,7 @@
 
 > **This is a living document.** It is updated as milestones are completed, decisions are made, and the design evolves. The build status table at the top of each milestone is the ground truth for what is and isn't done.
 >
-> Last updated: 2026-04-30. Milestones 1, 2, and 3 complete.
+> Last updated: 2026-04-30. Milestones 1, 2, 3, and 4 complete.
 
 ---
 
@@ -1015,24 +1015,35 @@ class ProviderResponse:
 
 ---
 
-### Milestone 4 — CLI & Developer Experience
+### Milestone 4 — CLI & Developer Experience ✅
 **Goal:** Polished CLI that makes setup and daily use frictionless.
 
 | Task | Status |
 |---|---|
-| `guild init` — interactive wizard | 🔜 |
-| `guild init` — flags-only mode | 🔜 |
-| `guild chat` — interactive session | 🔜 |
-| `guild run` — one-shot task | 🔜 |
-| `guild status` | 🔜 |
-| `guild agent add/remove/show` | 🔜 |
-| `guild log` | 🔜 |
-| `guild decisions` | 🔜 |
-| `guild doctor` | 🔜 |
-| `guild export` / `guild import` | 🔜 |
-| `pip install guild-agents` packaging | 🔜 |
+| `guild init` — interactive wizard | ✅ |
+| `guild init` — flags-only mode | ✅ |
+| `guild chat` — interactive session | ✅ |
+| `guild run` — one-shot task | ✅ |
+| `guild status` | ✅ |
+| `guild agent add/remove/show` | ✅ |
+| `guild log` | ✅ |
+| `guild decisions` | ✅ |
+| `guild doctor` | ✅ |
+| `guild export` / `guild import` | ✅ |
+| `pip install guild-agents` packaging | ✅ |
 
 **Done when:** A new user can go from zero to a running team with `pip install guild-agents && guild init && guild run "hello"`.
+
+**Status:** ✅ **Complete.** 250 tests pass (197 carried forward, 53 new). All CLI commands implemented and tested:
+- `guild init` runs an interactive wizard (stdin-driven) when no flags given; flags mode skips wizard
+- `guild chat` loops until "quit"/"exit", runs each message through the coordinator
+- `guild status` shows team roster, last session, total sessions; supports `--json`
+- `guild agent add/remove/show` creates charters, updates guild.yaml, archives on remove
+- `guild log` shows recent session log files with `--n` and `--agent` filters
+- `guild decisions` shows recent entries from shared/decisions.md with `--n`
+- `guild doctor` validates project structure and auto-repairs missing/corrupt wiki/index.json
+- `guild export/import` round-trips full team state (guild.yaml, agents, wiki, shared) as JSON
+- `pyproject.toml` already configured for `pip install guild-agents` with optional extras
 
 ---
 
