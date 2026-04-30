@@ -945,6 +945,217 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# guild create — LLM-assisted team creation
+# ---------------------------------------------------------------------------
+
+_CREATE_PROMPT = """\
+You are a team architect for Guild, a multi-agent AI orchestration framework.
+
+A user wants to create a team of AI agents. Based on their description, \
+generate a complete team configuration.
+
+User description: "{description}"
+
+Respond with ONLY valid JSON — no markdown fences, no explanation, nothing else.
+
+Required format:
+{{
+  "name": "Team Name",
+  "coordinator_model": "{model}",
+  "agents": [
+    {{
+      "name": "agent_name",
+      "model": "{model}",
+      "routing_keywords": ["keyword1", "keyword2", "keyword3"],
+      "charter": "# Agent Name\\n\\n## Role\\nOne sentence.\\n\\n## Responsibilities\\n- bullet\\n\\n## Constraints\\n- bullet\\n\\n## Memory Protocol\\nWrite knowledge to the wiki. Write process to history. Use write_wiki_page immediately when you discover something meaningful.\\n\\n## Tools\\nWhich tools this agent uses and when."
+    }}
+  ]
+}}
+
+Rules:
+- 2-4 agents with distinct, complementary roles
+- Agent names: lowercase single words (researcher, analyst, writer, editor, etc.)
+- Each agent's routing_keywords must be unique — no keyword shared across agents
+- Routing keywords should be common English words that indicate the type of task
+- Charter must follow the exact template structure shown above
+- Use the model "{model}" for all agents
+"""
+
+
+def _extract_json_config(text: str) -> dict:
+    """Extract and validate a team config JSON object from LLM output."""
+    import re as _re
+
+    text = text.strip()
+
+    # Strip markdown code fences
+    fence = _re.match(r"^```[a-z]*\n(.*)\n```$", text, _re.DOTALL)
+    if fence:
+        text = fence.group(1).strip()
+
+    # Try direct parse first
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+
+    # Extract first {...} block from surrounding prose
+    match = _re.search(r"\{.*\}", text, _re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group())
+        except json.JSONDecodeError:
+            pass
+
+    raise ValueError(f"Could not extract valid JSON from LLM response: {text[:300]}")
+
+
+def _mock_team_config(model: str) -> dict:
+    """Return a fixed team config for --mock mode."""
+    return {
+        "name": "Research Team",
+        "coordinator_model": model,
+        "agents": [
+            {
+                "name": "researcher",
+                "model": model,
+                "routing_keywords": ["research", "find", "search", "look up", "investigate"],
+                "charter": (
+                    "# Researcher\n\n"
+                    "## Role\n"
+                    "Research topics and gather information from available sources.\n\n"
+                    "## Responsibilities\n"
+                    "- Search for relevant information using web_search\n"
+                    "- Read source documents with read_file\n"
+                    "- Write findings to wiki using write_wiki_page\n\n"
+                    "## Constraints\n"
+                    "- Do not synthesise or editorialize — record facts\n"
+                    "- Do not write summaries (that is the writer's job)\n\n"
+                    "## Memory Protocol\n"
+                    "Write knowledge to the wiki. Write process to history. "
+                    "Use write_wiki_page immediately when you discover something meaningful.\n\n"
+                    "## Tools\n"
+                    "Use web_search to find information, write_wiki_page to record findings, "
+                    "query_wiki to avoid duplicating existing entries."
+                ),
+            },
+            {
+                "name": "writer",
+                "model": model,
+                "routing_keywords": ["write", "summarise", "summarize", "draft", "compose", "report"],
+                "charter": (
+                    "# Writer\n\n"
+                    "## Role\n"
+                    "Synthesise research into clear, well-structured written outputs.\n\n"
+                    "## Responsibilities\n"
+                    "- Query the wiki for relevant findings with query_wiki\n"
+                    "- Write summaries and reports using write_wiki_page\n"
+                    "- Ensure outputs are accessible and clearly structured\n\n"
+                    "## Constraints\n"
+                    "- Do not conduct original research (use the wiki)\n"
+                    "- Do not make claims that aren't supported by wiki content\n\n"
+                    "## Memory Protocol\n"
+                    "Write knowledge to the wiki. Write process to history. "
+                    "Use write_wiki_page immediately when you produce a meaningful output.\n\n"
+                    "## Tools\n"
+                    "Use query_wiki to retrieve research, write_wiki_page to publish summaries."
+                ),
+            },
+        ],
+    }
+
+
+async def _generate_team_config(description: str, model: str) -> dict:
+    """Call the LLM to generate a team configuration from a natural language description."""
+    from guild.providers import get_provider, Message
+
+    provider = get_provider(model)
+    prompt = _CREATE_PROMPT.format(description=description, model=model)
+    messages = [Message(role="user", content=prompt)]
+
+    response = await provider.chat(messages, tools=None, temperature=0.7, max_tokens=4096)
+    return _extract_json_config(response.content)
+
+
+def _write_generated_guild_yaml(project_dir: Path, config: dict) -> None:
+    """Write guild.yaml from a generated team config dict."""
+    name = config["name"]
+    coordinator_model = config.get("coordinator_model", config["agents"][0]["model"])
+    agents = config["agents"]
+
+    routing_lines = ""
+    for agent in agents:
+        keywords = agent.get("routing_keywords", [])
+        if keywords:
+            kw_list = ", ".join(f'"{k}"' for k in keywords)
+            routing_lines += f"    {agent['name']}: [{kw_list}]\n"
+
+    agents_block = ""
+    for agent in agents:
+        agents_block += f"  {agent['name']}:\n    model: {agent['model']}\n"
+
+    content = (
+        f"name: {name}\n"
+        f"\ncoordinator:\n"
+        f"  model: {coordinator_model}\n"
+        f"  mode: rules\n"
+        f"  routing:\n"
+        f"{routing_lines}"
+        f"\nagents:\n"
+        f"{agents_block}"
+        f"\nsettings:\n"
+        f"  max_tool_rounds: 20\n"
+        f"  history_window: 20\n"
+    )
+    (project_dir / "guild.yaml").write_text(content, encoding="utf-8")
+
+
+def cmd_create(args: argparse.Namespace) -> int:
+    project_dir = Path.cwd()
+
+    if (project_dir / "guild.yaml").exists():
+        print("Error: guild.yaml already exists. Delete it or choose a different directory.", file=sys.stderr)
+        return 1
+
+    description = args.description
+    model = args.model or "ollama/gemma4:26b"
+
+    print(f"Generating team for: {description!r}")
+    print(f"Model: {model}")
+
+    if args.mock:
+        config = _mock_team_config(model)
+    else:
+        try:
+            config = asyncio.run(_generate_team_config(description, model))
+        except Exception as exc:
+            print(f"Error generating team config: {exc}", file=sys.stderr)
+            return 1
+
+    _write_generated_guild_yaml(project_dir, config)
+
+    from guild.persistence import init_project, write_team_md, _CHARTER_TEMPLATE
+    agent_names = [a["name"] for a in config["agents"]]
+    init_project(project_dir, agents=agent_names)
+
+    agents_dir = project_dir / ".guild" / "agents"
+    for agent in config["agents"]:
+        charter_path = agents_dir / f"{agent['name']}.charter.md"
+        charter_path.write_text(agent["charter"], encoding="utf-8")
+
+    agents_config = {a["name"]: {"model": a["model"]} for a in config["agents"]}
+    write_team_md(project_dir, team_name=config["name"], agents_config=agents_config)
+
+    print(f"\nCreated team: {config['name']}")
+    print(f"Agents: {', '.join(agent_names)}")
+    print()
+    print("Next steps:")
+    print(f"  guild run \"<task>\"")
+    print(f"  guild agent show <name>  # review generated charters")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # guild index
 # ---------------------------------------------------------------------------
 
@@ -1030,6 +1241,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_index = sub.add_parser("index", help="Manage wiki index.")
     p_index.add_argument("--rebuild", action="store_true", help="Rebuild index from front matter")
 
+    # guild create
+    p_create = sub.add_parser(
+        "create",
+        help="Generate a team from a natural language description using an LLM.",
+    )
+    p_create.add_argument("description", help="What the team should do")
+    p_create.add_argument("--model", help="Model to use for generation and agents (provider/model)")
+    p_create.add_argument("--mock", action="store_true", help="Use mock config (no real LLM call)")
+
     return parser
 
 
@@ -1049,6 +1269,7 @@ def main() -> None:
         "export": cmd_export,
         "import": cmd_import,
         "index": cmd_index,
+        "create": cmd_create,
     }
 
     if args.command in dispatch:
