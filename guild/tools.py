@@ -426,6 +426,48 @@ def append_file(path: str, content: str, project_root: Path | str | None = None)
 
 
 # ---------------------------------------------------------------------------
+# fetch_url
+# ---------------------------------------------------------------------------
+
+def fetch_url(url: str, max_chars: int = 8000) -> str | dict:
+    """Fetch a web page and return its text content (HTML tags stripped).
+
+    Useful for reading a full article after web_search returns a promising URL.
+    Returns the first `max_chars` characters of extracted text.
+    Never raises — returns an error dict on failure.
+    """
+    if not url.startswith(("http://", "https://")):
+        return _error("invalid_url", f"URL must start with http:// or https://, got: {url!r}", recoverable=False)
+
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; guild-agents/0.1)",
+                "Accept": "text/html,application/xhtml+xml",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw_bytes = resp.read(max_chars * 6)  # over-fetch; HTML is verbose
+            html = raw_bytes.decode("utf-8", errors="ignore")
+    except urllib.error.URLError as exc:
+        return _error("fetch_failed", f"Could not fetch {url}: {exc}", recoverable=True)
+    except Exception as exc:
+        return _error("fetch_failed", str(exc), recoverable=True)
+
+    # Strip <script>, <style>, <nav>, <footer>, <header> blocks first
+    for tag in ("script", "style", "nav", "footer", "header"):
+        html = re.sub(rf'<{tag}[^>]*>.*?</{tag}>', ' ', html, flags=re.DOTALL | re.IGNORECASE)
+
+    # Strip remaining tags and collapse whitespace
+    text = re.sub(r'<[^>]+>', ' ', html)
+    text = re.sub(r'&[a-z]+;', ' ', text)   # basic HTML entities
+    text = re.sub(r'\s+', ' ', text).strip()
+
+    return text[:max_chars]
+
+
+# ---------------------------------------------------------------------------
 # web_search (DuckDuckGo HTML scraping — zero dependencies)
 # ---------------------------------------------------------------------------
 
@@ -450,6 +492,22 @@ async def web_search(query: str, num_results: int = 5) -> list[dict] | dict:
         )
 
 
+def _decode_ddg_url(href: str) -> str:
+    """Extract the real destination URL from a DDG redirect href.
+
+    DDG wraps outbound links as /l/?uddg=<url-encoded-url>&rut=...
+    """
+    try:
+        if "/l/?" in href:
+            params = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+            return urllib.parse.unquote(params.get("uddg", [""])[0])
+        if href.startswith("http"):
+            return href
+    except Exception:
+        pass
+    return ""
+
+
 def _ddg_search(query: str) -> list[dict]:
     """Scrape DuckDuckGo HTML results. Fragile by nature — use as fallback."""
     encoded = urllib.parse.quote_plus(query)
@@ -461,20 +519,25 @@ def _ddg_search(query: str) -> list[dict]:
     with urllib.request.urlopen(req, timeout=10) as resp:
         html = resp.read().decode("utf-8", errors="ignore")
 
+    # Real URLs live in href of result__a as DDG redirect: /l/?uddg=<encoded-url>
+    # Snippets are the text content of the result__snippet anchor.
+    link_pattern = re.compile(
+        r'<a[^>]+class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', re.DOTALL
+    )
+    snippet_pattern = re.compile(
+        r'class="result__snippet"[^>]*>(.*?)</a>', re.DOTALL
+    )
+
+    links = link_pattern.findall(html)          # [(href, title_html), ...]
+    raw_snippets = snippet_pattern.findall(html)  # [snippet_html, ...]
+
     results = []
-    # Extract result links and snippets via simple regex (no html.parser dependency issues)
-    title_pattern = re.compile(r'class="result__a"[^>]*>(.*?)</a>', re.DOTALL)
-    url_pattern = re.compile(r'class="result__url"[^>]*>(.*?)</span>', re.DOTALL)
-    snippet_pattern = re.compile(r'class="result__snippet"[^>]*>(.*?)</a>', re.DOTALL)
-
-    titles = [re.sub(r'<[^>]+>', '', t).strip() for t in title_pattern.findall(html)]
-    urls = [u.strip() for u in url_pattern.findall(html)]
-    snippets = [re.sub(r'<[^>]+>', '', s).strip() for s in snippet_pattern.findall(html)]
-
-    for i, title in enumerate(titles):
-        results.append({
-            "title": title,
-            "url": urls[i] if i < len(urls) else "",
-            "snippet": snippets[i] if i < len(snippets) else "",
-        })
+    for i, (href, title_html) in enumerate(links):
+        title = re.sub(r'<[^>]+>', '', title_html).strip()
+        if not title:
+            continue
+        real_url = _decode_ddg_url(href)
+        snippet_html = raw_snippets[i] if i < len(raw_snippets) else ""
+        snippet = re.sub(r'<[^>]+>', '', snippet_html).strip()
+        results.append({"title": title, "url": real_url, "snippet": snippet})
     return results
