@@ -2,7 +2,7 @@
 
 > **This is a living document.** It is updated as milestones are completed, decisions are made, and the design evolves. The build status table at the top of each milestone is the ground truth for what is and isn't done.
 >
-> Last updated: 2026-04-30. Milestones 1, 2, 3, 4, and 5 complete.
+> Last updated: 2026-04-30. Milestones 1–6 complete.
 
 ---
 
@@ -1074,17 +1074,28 @@ class ProviderResponse:
 
 ---
 
-### Milestone 6 — Python Library Interface
+### Milestone 6 — Python Library Interface ✅
 **Goal:** Guild usable as an importable library, not just a CLI.
 
 | Task | Status |
 |---|---|
-| `Guild` class with `from_config()` | 🔜 |
-| `team.run()` async API | 🔜 |
-| `team.stream()` streaming API | 🔜 |
-| `team.add_agent()` programmatic API | 🔜 |
-| `team.register_tool()` custom tool API | 🔜 |
-| Library usage examples in docs | 🔜 |
+| `Guild` class with `from_config()` | ✅ |
+| `team.run()` async API | ✅ |
+| `team.stream()` streaming API | ✅ |
+| `team.add_agent()` programmatic API | ✅ |
+| `team.register_tool()` custom tool API | ✅ |
+| Library usage examples in docs | ✅ |
+
+**Status:** ✅ **Complete.** 296 tests pass (265 carried forward, 31 new). All definition-of-done criteria verified:
+- `Guild.from_config("guild.yaml")` loads name, agents, and routing from any guild.yaml — project_dir defaults to the YAML's parent directory
+- `Guild(name=..., project_dir=...)` + `team.add_agent()` builds a team in code with no config file; charter strings are written to `.guild/agents/` on add
+- `team.run(task)` returns `RunResult` with `.output`, `.decisions` (this run's entries only), `.agent_outputs` (per-agent dict), and `.usage`; `agent=` param overrides routing
+- `team.stream(task)` is an async generator yielding `StreamEvent` objects — `agent_start`, `tool_call` (with `.tool` and `.args`), and `agent_response` (with `.content`)
+- `@tool` decorator infers JSON schema from Python type hints; handles both runtime types and string annotations (`from __future__ import annotations`)
+- `team.register_tool(fn)` makes custom tools available inside the agentic loop — ToolDef sent to the LLM, callable wired into the tool registry
+- `extra_tools` threaded through `run_team()` and `run_agent()` without breaking existing callers
+- `coordinator_done` event now includes `output` field (non-breaking addition used by `stream()`)
+- Usage examples in `examples/library_usage.py` covering all five API surfaces
 
 ---
 

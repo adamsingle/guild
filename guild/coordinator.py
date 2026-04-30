@@ -206,6 +206,7 @@ async def run_team(
     max_tool_rounds: int = 20,
     history_window: int = 20,
     on_event: EventCallback | None = None,
+    extra_tools: list | None = None,
 ) -> CoordinatorResult:
     """Run a task through the team. Returns CoordinatorResult.
 
@@ -284,6 +285,7 @@ async def run_team(
                 history_window=history_window,
                 on_event=on_event,
                 wiki_write_lock=wiki_write_lock,
+                extra_tools=extra_tools,
             )
             _emit(on_event, "coordinator_parallel_done", {
                 "agent": agent_name,
@@ -343,6 +345,7 @@ async def run_team(
                 max_tool_rounds=max_tool_rounds,
                 history_window=history_window,
                 on_event=on_event,
+                extra_tools=extra_tools,
             )
 
             agent_outputs[agent_name] = result.output
@@ -354,6 +357,7 @@ async def run_team(
             _emit(on_event, "coordinator_done", {
                 "agent": agent_name,
                 "index": idx,
+                "output": result.output,
                 "output_len": len(result.output),
             })
 
