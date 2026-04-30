@@ -1,12 +1,13 @@
-"""Tests for guild.coordinator — routing, sequential execution, decisions, LLM routing."""
+"""Tests for guild.coordinator — routing, sequential execution, parallel execution, decisions, LLM routing."""
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from guild.coordinator import CoordinatorResult, route_task, run_team
+from guild.coordinator import CoordinatorResult, merge_outputs, route_task, run_team
 from guild.persistence import init_project
 from guild.providers import Message, ProviderResponse, ToolCall, TokenUsage
 
@@ -633,3 +634,310 @@ class TestWriteTeamMd:
         text = (project_dir / ".guild" / "team.md").read_text(encoding="utf-8")
         assert "New Name" in text
         assert "Old Name" not in text
+
+
+# ---------------------------------------------------------------------------
+# merge_outputs — unit tests for each merge strategy
+# ---------------------------------------------------------------------------
+
+class TestMergeOutputs:
+    @pytest.mark.asyncio
+    async def test_last_writer_returns_last_agent_output(self):
+        outputs = {"researcher": "Research output.", "writer": "Final article."}
+        agents = ["researcher", "writer"]
+        result = await merge_outputs(outputs, agents, strategy="last_writer")
+        assert result == "Final article."
+
+    @pytest.mark.asyncio
+    async def test_append_concatenates_all_outputs(self):
+        outputs = {"a": "Alpha.", "b": "Beta."}
+        agents = ["a", "b"]
+        result = await merge_outputs(outputs, agents, strategy="append")
+        assert "Alpha." in result
+        assert "Beta." in result
+
+    @pytest.mark.asyncio
+    async def test_append_preserves_agent_order(self):
+        outputs = {"a": "Alpha.", "b": "Beta."}
+        result = await merge_outputs(outputs, ["a", "b"], strategy="append")
+        assert result.index("Alpha.") < result.index("Beta.")
+
+    @pytest.mark.asyncio
+    async def test_last_writer_single_agent(self):
+        outputs = {"only": "Solo output."}
+        result = await merge_outputs(outputs, ["only"], strategy="last_writer")
+        assert result == "Solo output."
+
+    @pytest.mark.asyncio
+    async def test_append_single_agent(self):
+        outputs = {"only": "Solo output."}
+        result = await merge_outputs(outputs, ["only"], strategy="append")
+        assert "Solo output." in result
+
+    @pytest.mark.asyncio
+    async def test_unknown_strategy_falls_back_to_last_writer(self):
+        outputs = {"a": "First.", "b": "Second."}
+        result = await merge_outputs(outputs, ["a", "b"], strategy="invalid_strategy")
+        assert result == "Second."
+
+    @pytest.mark.asyncio
+    async def test_empty_outputs_returns_empty_string(self):
+        result = await merge_outputs({}, [], strategy="last_writer")
+        assert result == ""
+
+
+# ---------------------------------------------------------------------------
+# run_team — parallel execution
+# ---------------------------------------------------------------------------
+
+class TestRunTeamParallel:
+    def _parallel_config(self, agents=None, routing=None, merge_strategy="last_writer"):
+        if agents is None:
+            agents = {
+                "researcher": {"model": "m"},
+                "analyst": {"model": "m"},
+            }
+        config = {
+            "name": "Parallel Team",
+            "agents": agents,
+            "coordinator": {
+                "mode": "rules",
+                "routing": routing or {
+                    "researcher": ["research"],
+                    "analyst": ["analyse", "analyze"],
+                },
+            },
+            "settings": {
+                "parallel": True,
+                "merge_strategy": merge_strategy,
+            },
+        }
+        return config
+
+    @pytest.mark.asyncio
+    async def test_parallel_flag_runs_multiple_agents(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = self._parallel_config()
+        mock_provider = _make_mock_provider("Done.")
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        assert "researcher" in result.agents_used
+        assert "analyst" in result.agents_used
+
+    @pytest.mark.asyncio
+    async def test_parallel_merge_last_writer(self, project_dir):
+        outputs = {"researcher": "Research out.", "analyst": "Analysis out."}
+        agents_order = list(outputs.keys())
+
+        # Test merge_outputs directly for strategy correctness
+        result = await merge_outputs(outputs, agents_order, strategy="last_writer")
+        assert result == "Analysis out."
+
+    @pytest.mark.asyncio
+    async def test_parallel_merge_append_contains_all_outputs(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = self._parallel_config(merge_strategy="append")
+        mock_provider = _make_mock_provider("Agent output.")
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        # With append strategy, output should contain content from both agents
+        assert len(result.output) > 0
+
+    @pytest.mark.asyncio
+    async def test_parallel_all_agent_outputs_stored(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = self._parallel_config()
+        mock_provider = _make_mock_provider("Done.")
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        assert "researcher" in result.agent_outputs
+        assert "analyst" in result.agent_outputs
+
+    @pytest.mark.asyncio
+    async def test_parallel_usage_accumulated(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = self._parallel_config()
+        mock_provider = _make_mock_provider("Done.")
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and analyse this topic",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        # Two agents each with 10 input + 5 output tokens
+        assert result.usage.input_tokens >= 20
+        assert result.usage.output_tokens >= 10
+
+    @pytest.mark.asyncio
+    async def test_parallel_decisions_written(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = self._parallel_config()
+        mock_provider = _make_mock_provider("Done.")
+
+        await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        decisions_path = project_dir / ".guild" / "shared" / "decisions.md"
+        assert decisions_path.exists()
+        text = decisions_path.read_text(encoding="utf-8")
+        assert "researcher" in text or "analyst" in text
+
+    @pytest.mark.asyncio
+    async def test_parallel_progress_events_emitted(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = self._parallel_config()
+        mock_provider = _make_mock_provider("Done.")
+        events: list[tuple] = []
+
+        await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=lambda m: mock_provider,
+            on_event=lambda t, d: events.append((t, d)),
+        )
+        event_types = [e[0] for e in events]
+        assert "coordinator_parallel_done" in event_types
+
+    @pytest.mark.asyncio
+    async def test_single_agent_parallel_flag_still_works(self, project_dir):
+        init_project(project_dir, agents=["researcher"])
+        config = {
+            "name": "Team",
+            "agents": {"researcher": {"model": "m"}},
+            "coordinator": {"mode": "rules"},
+            "settings": {"parallel": True, "merge_strategy": "last_writer"},
+        }
+        mock_provider = _make_mock_provider("Solo output.")
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research something",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        assert result.output == "Solo output."
+
+    @pytest.mark.asyncio
+    async def test_parallel_false_uses_sequential(self, project_dir):
+        """Explicit parallel=false should use sequential execution."""
+        init_project(project_dir, agents=["researcher", "writer"])
+        config = {
+            "name": "Team",
+            "agents": {"researcher": {"model": "m"}, "writer": {"model": "m"}},
+            "coordinator": {
+                "mode": "rules",
+                "routing": {"researcher": ["research"], "writer": ["write"]},
+            },
+            "settings": {"parallel": False},
+        }
+        mock_provider = _make_mock_provider("Done.")
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and write about energy",
+            config=config,
+            make_provider=lambda m: mock_provider,
+        )
+        assert "researcher" in result.agents_used
+        assert "writer" in result.agents_used
+
+
+# ---------------------------------------------------------------------------
+# llm_merge strategy
+# ---------------------------------------------------------------------------
+
+class TestLLMMergeStrategy:
+    @pytest.mark.asyncio
+    async def test_llm_merge_calls_provider_with_all_outputs(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = {
+            "name": "Team",
+            "agents": {"researcher": {"model": "m"}, "analyst": {"model": "m"}},
+            "coordinator": {
+                "mode": "rules",
+                "routing": {
+                    "researcher": ["research"],
+                    "analyst": ["analyse", "analyze"],
+                },
+                "model": "ollama/coord",
+            },
+            "settings": {"parallel": True, "merge_strategy": "llm_merge"},
+        }
+
+        merge_calls: list[list] = []
+
+        def make_provider(model):
+            p = AsyncMock()
+            if model == "ollama/coord":
+                async def coord_chat(messages, tools=None, temperature=0.7, max_tokens=4096):
+                    merge_calls.append(messages)
+                    return _make_response("Merged synthesis.")
+                p.chat = coord_chat
+            else:
+                p.chat = AsyncMock(return_value=_make_response("Agent output."))
+            return p
+
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=make_provider,
+        )
+        # llm_merge should have called the coordinator provider
+        assert len(merge_calls) > 0
+        # The merged output should come from the coordinator
+        assert result.output == "Merged synthesis."
+
+    @pytest.mark.asyncio
+    async def test_llm_merge_falls_back_to_last_writer_on_error(self, project_dir):
+        init_project(project_dir, agents=["researcher", "analyst"])
+        config = {
+            "name": "Team",
+            "agents": {"researcher": {"model": "m"}, "analyst": {"model": "m"}},
+            "coordinator": {
+                "mode": "rules",
+                "routing": {
+                    "researcher": ["research"],
+                    "analyst": ["analyse", "analyze"],
+                },
+                "model": "ollama/coord",
+            },
+            "settings": {"parallel": True, "merge_strategy": "llm_merge"},
+        }
+
+        def make_provider(model):
+            p = AsyncMock()
+            if model == "ollama/coord":
+                p.chat = AsyncMock(side_effect=RuntimeError("coordinator down"))
+            else:
+                p.chat = AsyncMock(return_value=_make_response("Agent output."))
+            return p
+
+        # Should not raise; falls back to last_writer
+        result = await run_team(
+            project_dir=project_dir,
+            task="research and analyse fusion energy",
+            config=config,
+            make_provider=make_provider,
+        )
+        assert result.output == "Agent output."

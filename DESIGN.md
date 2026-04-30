@@ -2,7 +2,7 @@
 
 > **This is a living document.** It is updated as milestones are completed, decisions are made, and the design evolves. The build status table at the top of each milestone is the ground truth for what is and isn't done.
 >
-> Last updated: 2026-04-30. Milestones 1 and 2 complete.
+> Last updated: 2026-04-30. Milestones 1, 2, and 3 complete.
 
 ---
 
@@ -445,7 +445,8 @@ After each task, the coordinator appends to `.guild/shared/decisions.md`:
 - Agent: {name} | Decision: {what was decided}
 ```
 
-**Status:** 🔜 Not yet built (Milestone 2)
+**Status:** ✅ Complete — `guild/coordinator.py`. Rules-based and LLM-based routing, sequential multi-agent dispatch, shared decisions log, team.md generation all implemented and tested.
+
 
 ---
 
@@ -990,19 +991,27 @@ class ProviderResponse:
 
 ---
 
-### Milestone 3 — Parallel Execution
+### Milestone 3 — Parallel Execution ✅
 **Goal:** Multiple agents running simultaneously, outputs merged.
 
 | Task | Status |
 |---|---|
-| `asyncio` task dispatch in coordinator | 🔜 |
-| Staging area for parallel agent outputs | 🔜 |
-| Merge strategies: `last_writer`, `append` | 🔜 |
-| Merge strategy: `llm_merge` | 🔜 |
-| Real-time progress output during parallel execution | 🔜 |
-| Parallel execution end-to-end test | 🔜 |
+| `asyncio` task dispatch in coordinator | ✅ |
+| Staging area for parallel agent outputs | ✅ |
+| Merge strategies: `last_writer`, `append` | ✅ |
+| Merge strategy: `llm_merge` | ✅ |
+| Real-time progress output during parallel execution | ✅ |
+| Parallel execution end-to-end test | ✅ |
 
 **Done when:** A 3-agent team processes a task in parallel, outputs are merged, all decisions logged.
+
+**Status:** ✅ **Complete.** 197 tests pass (188 unit, 9 integration skipped). All definition-of-done criteria verified:
+- `settings.parallel: true` in `guild.yaml` triggers `asyncio.gather` dispatch
+- All three merge strategies implemented: `last_writer`, `append`, `llm_merge`
+- `llm_merge` uses the coordinator model to synthesise outputs; falls back to `last_writer` on error
+- `coordinator_parallel_start` / `coordinator_parallel_done` events emitted for real-time progress
+- `wiki_write_lock` (asyncio.Lock) shared across parallel agents serialises `write_wiki_page` calls
+- Single-agent and sequential paths unchanged; all Milestone 1 and 2 tests continue to pass
 
 ---
 

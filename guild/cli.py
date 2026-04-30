@@ -319,6 +319,11 @@ def _make_verbose_handler(task: str):
             print(f"\n[guild] Agent {idx}/{total}: {data['agent']}")
         elif event_type == "coordinator_done":
             print(f"[guild] Agent {data['agent']} done ({data['output_len']} chars)")
+        elif event_type == "coordinator_parallel_start":
+            agents = ", ".join(data["agents"])
+            print(f"\n[guild] Parallel dispatch ({data['total']} agents): {agents}")
+        elif event_type == "coordinator_parallel_done":
+            print(f"[guild] ✓ {data['agent']} finished ({data['output_len']} chars)")
         elif event_type == "llm_call":
             print(f"[guild]   LLM call (round {data['round']}, {data['message_count']} messages)...")
         elif event_type == "llm_response":
