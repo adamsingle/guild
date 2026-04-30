@@ -222,10 +222,81 @@ Ingester + Methodology Critic + Synthesiser + Gap Analyst. The wiki pattern in i
 **[NGO Policy Research](./USE_CASES.md#6-small-ngo--advocacy-organisation-policy-research)**
 Legislative Monitor + Evidence Builder + Impact Analyst + Communications Specialist + Grant Writer. Political sensitivity, multi-year campaigns, zero budget. Guild's zero-cost local path is the only viable option.
 
-**[LLM Wiki](./USE_CASES.md#10-the-llm-wiki-reference-use-case)** (reference implementation)
-The use case that sparked Guild's development. Ships as the first example configuration.
+**[LLM Wiki](./examples/wiki-team/)** (reference implementation)
+The use case that sparked Guild's development. A three-agent team — Researcher, Synthesizer, Editor — that builds a persistent, structured knowledge base from source documents. Ships as a ready-to-run example in `examples/wiki-team/`. See below for setup.
 
 > See [USE_CASES.md](./USE_CASES.md) for the full analysis of each use case — including why multi-agent beats single-agent, the exact team composition, and what the compounding artifact looks like over time.
+
+---
+
+## Example: LLM Wiki Team
+
+The `examples/wiki-team/` directory contains a ready-to-run three-agent knowledge base team, ported from the standalone [LLM-wiki agent](https://github.com/karpathy/442a6bf555914893e9891c11519de94f).
+
+**The team:**
+
+| Agent | Role |
+|---|---|
+| **Researcher** | Ingests source documents — reads files, extracts entities and concepts, writes wiki pages |
+| **Synthesizer** | Cross-links ideas — queries the wiki, finds patterns across pages, writes summaries and findings |
+| **Editor** | Quality control — spots gaps, contradictions, and orphan pages; promotes and archives content |
+
+**Setup:**
+
+```bash
+# Copy the example to a new project directory
+cp -r examples/wiki-team/ ~/my-wiki && cd ~/my-wiki
+
+# Initialise the team (creates .guild/ and wiki/ directories)
+guild init --name "LLM Wiki" --agents researcher,synthesizer,editor
+
+# Drop source documents into raw/
+mkdir raw
+cp ~/papers/attention-is-all-you-need.pdf raw/
+```
+
+**Usage:**
+
+```bash
+# Researcher ingests a source — extracts entities and concepts into the wiki
+guild run "ingest raw/attention-is-all-you-need.pdf"
+
+# Synthesizer builds a cross-cutting summary from what the wiki now knows
+guild run "synthesise the key architectural ideas in transformer models"
+
+# Editor checks quality, finds gaps, promotes verified claims
+guild run "review and lint the wiki"
+```
+
+**How knowledge compounds:**
+
+Each ingest adds structured pages to `wiki/`. The synthesizer connects them into summaries. The editor keeps quality high. After ten ingests, the wiki is a dense, cross-referenced knowledge base — not a pile of isolated summaries.
+
+```
+wiki/
+├── index.json              # Auto-maintained page index
+├── entities/
+│   ├── transformer.md
+│   └── attention-mechanism.md
+├── concepts/
+│   ├── self-attention.md
+│   └── positional-encoding.md
+├── summaries/
+│   └── transformer-architecture-overview.md
+└── findings/
+    └── attention-beats-recurrence.md
+```
+
+Pages cross-reference each other via `related:` slugs. Open `wiki/` as an Obsidian vault to get a full graph view.
+
+**Zero-cost path:** All three agents default to `ollama/qwen2.5:14b`. No API key needed.
+
+**Mixed path:** Point the synthesizer at Claude for better cross-document reasoning — change one line in `guild.yaml`:
+
+```yaml
+synthesizer:
+  model: claude/claude-haiku-4-5   # stronger reasoning for synthesis
+```
 
 ---
 
@@ -285,11 +356,11 @@ print(result.decisions)   # what the team decided along the way
 See [DESIGN.md](./DESIGN.md) for the detailed technical roadmap and current milestone status.
 
 **Near term**
-- [ ] Milestone 1: Core runtime — provider abstraction, single agent loop, tool system
-- [ ] Milestone 2: Team coordination — routing, sequential multi-agent, shared memory
-- [ ] Milestone 3: Parallel execution — async dispatch, staging, merge
-- [ ] Milestone 4: CLI & first-run experience
-- [ ] Milestone 5: Reference use case — LLM Wiki agent port
+- [x] Milestone 1: Core runtime — provider abstraction, single agent loop, tool system
+- [x] Milestone 2: Team coordination — routing, sequential multi-agent, shared memory
+- [x] Milestone 3: Parallel execution — async dispatch, staging, merge
+- [x] Milestone 4: CLI & first-run experience
+- [x] Milestone 5: Reference use case — LLM Wiki team (`examples/wiki-team/`)
 
 **Later**
 - [ ] Plugin/marketplace for community agent templates

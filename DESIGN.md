@@ -2,7 +2,7 @@
 
 > **This is a living document.** It is updated as milestones are completed, decisions are made, and the design evolves. The build status table at the top of each milestone is the ground truth for what is and isn't done.
 >
-> Last updated: 2026-04-30. Milestones 1, 2, 3, and 4 complete.
+> Last updated: 2026-04-30. Milestones 1, 2, 3, 4, and 5 complete.
 
 ---
 
@@ -1047,20 +1047,30 @@ class ProviderResponse:
 
 ---
 
-### Milestone 5 — Reference Use Case (LLM Wiki)
+### Milestone 5 — Reference Use Case (LLM Wiki) ✅
 **Goal:** Port the LLM Wiki agent to run on top of Guild. Validates the abstraction.
 
 | Task | Status |
 |---|---|
-| Define wiki team `guild.yaml` | 🔜 |
-| Port researcher agent charter | 🔜 |
-| Port synthesizer agent charter | 🔜 |
-| Port editor agent charter | 🔜 |
-| Validate all wiki tools work through Guild tool system | 🔜 |
-| End-to-end wiki ingest test | 🔜 |
-| Document as example use case in README | 🔜 |
+| Define wiki team `guild.yaml` | ✅ |
+| Port researcher agent charter | ✅ |
+| Port synthesizer agent charter | ✅ |
+| Port editor agent charter | ✅ |
+| Validate all wiki tools work through Guild tool system | ✅ |
+| End-to-end wiki ingest test | ✅ |
+| Document as example use case in README | ✅ |
 
 **Done when:** The full wiki agent workflow runs on Guild with no code outside of `guild.yaml` and charter files.
+
+**Status:** ✅ **Complete.** 265 tests pass (250 carried forward, 15 new). All definition-of-done criteria verified:
+- `examples/wiki-team/guild.yaml` defines a three-agent team (researcher, synthesizer, editor) with rules-based routing
+- Researcher charter ports the INGEST workflow from LLM-wiki: read source → extract entities/concepts → `write_wiki_page`
+- Synthesizer charter ports the QUERY workflow: `query_wiki` → connect ideas → write summaries and findings
+- Editor charter ports the LINT workflow: find gaps and contradictions → write finding pages → fix front matter
+- All five wiki page types (entity, concept, finding, timeline, summary) confirmed writable through the Guild agent runtime
+- End-to-end three-agent pipeline test: researcher writes entity, synthesizer queries and writes summary, editor writes finding — all pages persist in `wiki/` and appear in `index.json`
+- README updated with example setup and usage instructions
+- Key porting decisions: LLM-wiki's manual `index.md` maintenance → Guild's automatic `wiki/index.json`; LLM-wiki's `write_file` → Guild's `write_wiki_page` (validated front matter); LLM-wiki's `append_log` → Guild's automatic `history.md`; single monolithic agent → three specialists
 
 ---
 

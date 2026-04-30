@@ -1,0 +1,67 @@
+# LLM Wiki Team — Guild Configuration
+#
+# A three-agent team for building a persistent, structured knowledge base from
+# source documents. Ported from the LLM-wiki agent (D:/Projects/LLM-wiki).
+#
+# Workflow:
+#   guild run "ingest raw/article.pdf"      → researcher reads and files it
+#   guild run "synthesise concepts in llm"  → synthesizer cross-links ideas
+#   guild run "review and polish the wiki"  → editor checks quality and gaps
+#
+# Zero-cost path: use ollama/* models for all three agents.
+# Mixed path: ollama for researcher/editor, claude/* for synthesizer.
+
+name: LLM Wiki Team
+
+coordinator:
+  mode: rules
+  routing:
+    researcher:  ["ingest", "read", "source", "file", "document", "research", "find"]
+    synthesizer: ["synthesise", "synthesize", "summarise", "summarize", "overview",
+                  "connect", "query", "what is", "explain", "analyse", "analyze"]
+    editor:      ["lint", "review", "polish", "check", "quality", "fix", "health",
+                  "gaps", "orphan", "contradiction", "edit"]
+
+agents:
+  researcher:
+    model: ollama/qwen2.5:14b
+    charter: agents/researcher.charter.md
+    tools:
+      - write_wiki_page
+      - query_wiki
+      - read_file
+      - list_files
+      - search_files
+      - web_search
+    temperature: 0.4
+    max_tokens: 4096
+
+  synthesizer:
+    model: ollama/qwen2.5:14b
+    charter: agents/synthesizer.charter.md
+    tools:
+      - write_wiki_page
+      - query_wiki
+      - read_file
+      - search_files
+    temperature: 0.6
+    max_tokens: 4096
+
+  editor:
+    model: ollama/qwen2.5:14b
+    charter: agents/editor.charter.md
+    tools:
+      - write_wiki_page
+      - query_wiki
+      - read_file
+      - list_files
+      - search_files
+    temperature: 0.3
+    max_tokens: 4096
+
+settings:
+  max_tool_rounds: 20
+  history_window: 20
+  parallel: false
+  merge_strategy: last_writer
+  log_level: info
