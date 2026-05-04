@@ -21,7 +21,7 @@ If a proposed change conflicts with a decision in the Decisions Log (DESIGN.md S
 
 - Python 3.9+
 - [Hatch](https://hatch.pypa.io/) for environment management: `pip install hatch`
-- [Ollama](https://ollama.com) for local provider testing (recommended): `ollama pull qwen2.5:14b`
+- [Ollama](https://ollama.com) for local provider testing (recommended): `ollama pull gemma4:26b`
 
 ### Install for development
 

@@ -2,7 +2,7 @@
 
 > **This is a living document.** It is updated as milestones are completed, decisions are made, and the design evolves. The build status table at the top of each milestone is the ground truth for what is and isn't done.
 >
-> Last updated: 2026-04-30. Milestones 1–6 complete.
+> Last updated: 2026-04-30. Milestones 1–7 complete.
 
 ---
 
@@ -1099,6 +1099,35 @@ class ProviderResponse:
 
 ---
 
+### Milestone 7 — LLM-Assisted Team Creation ✅
+**Goal:** `guild create "<description>"` generates a complete, runnable team from a natural language description.
+
+| Task | Status |
+|---|---|
+| `guild create` CLI command — parser, dispatcher | ✅ |
+| `_generate_team_config()` — LLM call returning structured JSON | ✅ |
+| `_extract_json_config()` — robust JSON extraction (handles prose, markdown fences) | ✅ |
+| `_mock_team_config()` — deterministic mock for `--mock` flag | ✅ |
+| `_write_generated_guild_yaml()` — writes guild.yaml with routing rules | ✅ |
+| Charter files written per agent from LLM output | ✅ |
+| Project scaffold (`init_project`, `write_team_md`) wired in | ✅ |
+| `--model` flag (defaults to `ollama/gemma4:26b`) | ✅ |
+| Failure: exits non-zero if `guild.yaml` already exists | ✅ |
+| Generated team passes `guild doctor` and `guild run --mock` | ✅ |
+
+**Done when:** `guild create "I need a team that researches topics and writes summaries"` produces a `guild.yaml` with routing rules and charter files, scaffolds `.guild/` and `wiki/`, and the team runs immediately with `guild run "<task>"`.
+
+**Status:** ✅ **Complete.** 320 tests pass (296 carried forward, 24 new). All definition-of-done criteria verified:
+- `guild create "<description>" --model <model>` calls the LLM with a structured prompt and parses the JSON response
+- `_extract_json_config` handles plain JSON, markdown-fenced JSON, and JSON embedded in prose
+- Generated `guild.yaml` includes `coordinator`, `agents`, and `routing` (keywords per agent) sections
+- Charter files written to `.guild/agents/{name}.charter.md` with the Guild charter template structure
+- `--mock` flag returns a deterministic two-agent config (researcher + writer) — no LLM call
+- Command exits non-zero if `guild.yaml` already exists, leaving it untouched
+- Created team passes `guild doctor`, `guild status`, and `guild run --mock`
+
+---
+
 ## 7. Decisions Log
 
 > Significant design decisions are recorded here as they are made, with rationale and alternatives considered.
@@ -1206,5 +1235,5 @@ Linux/Mac-first. `pathlib.Path` throughout (no `os.path` string joins). File loc
 **Q7 — Front matter auto-fill defaults** *(Milestone 1)*
 When front matter fields are missing on a `write_wiki_page` call, auto-fill: `status: unverified`, `confidence: speculative`, `tags: []`, `related: []`. Log the warning. This is the agreed behaviour (D012) but the exact auto-fill values should be validated against real agent output before finalising.
 
-**Q8 — LLM-assisted team creation** *(post-Milestone 4)*
-Currently users must write `guild.yaml` by hand or use `guild init` flags, which produces a single-agent config with no routing rules. The Milestone 4 interactive wizard improves this, but a more powerful option is an LLM-assisted creation flow: `guild create "I need a team that researches topics and writes summaries"` — the LLM knows the `guild.yaml` schema and generates a complete, ready-to-run config from a natural language description, including agent names, models, and routing keywords. This would sit naturally between M4 (CLI polish) and M5 (reference use case). Deferred until M4 interactive wizard is in place to understand what gaps remain.
+**Q8 — LLM-assisted team creation** *(Resolved — Milestone 7)*
+Implemented as `guild create "<description>" [--model MODEL] [--mock]`. The LLM generates a structured JSON config (name, agents with routing keywords and charter text). `_extract_json_config` handles raw JSON, markdown-fenced JSON, and JSON embedded in prose. The generated `guild.yaml` includes a `coordinator.routing` section with per-agent keyword lists. Charter files are written to `.guild/agents/`. The `--mock` flag bypasses the LLM for testing and CI.
