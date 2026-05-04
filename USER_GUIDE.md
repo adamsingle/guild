@@ -38,20 +38,24 @@ ollama pull gemma4:26b
 
 ### Install Guild
 
-```bash
-pip install guild-agents
-```
-
-By default Guild has **zero mandatory dependencies** — the Ollama path works out of the box. Install provider extras only for the APIs you use:
+Guild is not yet published to PyPI. Install directly from the repository:
 
 ```bash
-pip install "guild-agents[claude]"     # Anthropic Claude
-pip install "guild-agents[gemini]"     # Google Gemini
-pip install "guild-agents[openai]"     # OpenAI
-pip install "guild-agents[all]"        # all providers
+pip install git+https://github.com/yourusername/guild.git
 ```
 
-### Development install
+With provider extras:
+
+```bash
+pip install "guild-agents[claude] @ git+https://github.com/yourusername/guild.git"
+pip install "guild-agents[gemini] @ git+https://github.com/yourusername/guild.git"
+pip install "guild-agents[openai] @ git+https://github.com/yourusername/guild.git"
+pip install "guild-agents[all] @ git+https://github.com/yourusername/guild.git"
+```
+
+By default Guild has **zero mandatory dependencies** — the Ollama path works out of the box. Install provider extras only for the APIs you use.
+
+### Development install (recommended if you want to edit the code)
 
 ```bash
 git clone https://github.com/yourusername/guild
