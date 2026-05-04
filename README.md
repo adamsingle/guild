@@ -84,14 +84,14 @@ pip install "guild-agents[all]"        # all providers
 
 ### Create your first team
 
-**Option A — LLM-generated (fastest):**
+**Option A — LLM-guided conversation (recommended):**
 
 ```bash
 mkdir my-project && cd my-project
-guild create "A team that researches topics and writes clear summaries"
+guild create
 ```
 
-Guild calls the LLM, generates a complete `guild.yaml` with routing rules and agent charters, and scaffolds the project. Ready to use immediately.
+Guild asks what your project is about, proposes a team of 2–4 agents, lets you refine it conversationally, then writes stub charter files and `guild.yaml` ready to customise.
 
 **Option B — Interactive wizard:**
 
@@ -99,10 +99,12 @@ Guild calls the LLM, generates a complete `guild.yaml` with routing rules and ag
 guild init
 ```
 
+Asks for team name then loops per agent: name, one-line description, repeat. Produces stub charters with the description in each Role section.
+
 **Option C — Flags only:**
 
 ```bash
-guild init --name "Research Team" --agents researcher,analyst,writer
+guild init --name "Research Team" --agents "Mike:researches topics,Sarah:writes summaries"
 ```
 
 ### Run a task
@@ -210,8 +212,8 @@ openai/<model>        # OpenAI API   (requires pip install guild-agents[openai])
 ## CLI Reference
 
 ```
-guild create "<description>"   Generate a team from a natural language description
-guild init                     Interactive setup wizard (or --name/--agents flags)
+guild create               Design a team via LLM conversation, then scaffold it
+guild init                 Interactive setup wizard (or --name/--agents flags)
 guild run "<task>"             Run a one-shot task
 guild chat                     Interactive session with your team
 guild status                   Show team roster and last session summary

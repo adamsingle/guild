@@ -41,16 +41,16 @@ ollama pull gemma4:26b
 Guild is not yet published to PyPI. Install directly from the repository:
 
 ```bash
-pip install git+https://github.com/yourusername/guild.git
+pip install git+https://github.com/adamsingle/guild.git
 ```
 
 With provider extras:
 
 ```bash
-pip install "guild-agents[claude] @ git+https://github.com/yourusername/guild.git"
-pip install "guild-agents[gemini] @ git+https://github.com/yourusername/guild.git"
-pip install "guild-agents[openai] @ git+https://github.com/yourusername/guild.git"
-pip install "guild-agents[all] @ git+https://github.com/yourusername/guild.git"
+pip install "guild-agents[claude] @ git+https://github.com/adamsingle/guild.git"
+pip install "guild-agents[gemini] @ git+https://github.com/adamsingle/guild.git"
+pip install "guild-agents[openai] @ git+https://github.com/adamsingle/guild.git"
+pip install "guild-agents[all] @ git+https://github.com/adamsingle/guild.git"
 ```
 
 By default Guild has **zero mandatory dependencies** — the Ollama path works out of the box. Install provider extras only for the APIs you use.
@@ -74,28 +74,53 @@ There are three paths. Choose based on how much control you want up front.
 
 ### Path A — `guild create` (recommended for new projects)
 
-Describe what you want in plain English. Guild calls the LLM, generates a complete `guild.yaml` with routing rules, writes charter files for each agent, and scaffolds the full directory structure.
+An LLM-guided conversation that designs your team for you.
 
 ```bash
 mkdir investigation && cd investigation
-guild create "A team that investigates corporate structures and documents findings"
+guild create
 ```
+
+Guild asks what your project is about, then proposes a team of 2–4 agents with names, descriptions, and routing keywords. You review, request changes, and confirm:
+
+```
+What is your project about?
+> A team that investigates corporate structures and documents findings
+
+Here is a suggested team for corporate investigation work.
+
+Team: Investigation Team
+  researcher        Searches for information on corporate entities and ownership structures.
+  analyst           Cross-references findings and identifies connections between entities.
+  writer            Synthesises confirmed findings into clear wiki pages and reports.
+
+Ready to create this team? [Y/n]: n
+What would you like to change?
+> rename analyst to investigator
+
+...
+
+Ready to create this team? [Y/n]:
+```
+
+Press Enter (or type `y`) to confirm. Guild writes stub charter files and a `guild.yaml` with a commented routing example — ready to customise.
 
 With a specific model:
 
 ```bash
-guild create "A research and writing team for systematic literature reviews" \
-  --model claude/claude-haiku-4-5
+guild create --model claude/claude-haiku-4-5
 ```
 
 What gets created:
 
 ```
-guild.yaml                  ← complete config with agents and routing rules
+guild.yaml                  ← config with agents and commented routing example
 .guild/
 ├── agents/
-│   ├── researcher.charter.md
-│   └── writer.charter.md
+│   ├── researcher.charter.md   ← stub with Role filled in, TODOs for the rest
+│   ├── investigator.charter.md
+│   ├── writer.charter.md
+│   └── _example.charter.md    ← fully documented reference charter
 ├── shared/
 │   ├── decisions.md
 │   └── context.md
@@ -104,14 +129,11 @@ wiki/
 └── index.json
 ```
 
-Review the generated charters before running:
+The stub charters have the agent's description in the Role section and `TODO` markers for Responsibilities, Constraints, and Tools. Edit them before running — good charters make a big difference.
 
 ```bash
 guild agent show researcher
-guild agent show writer
 ```
-
-Edit the charter files in `.guild/agents/` to refine agent personas, add constraints, or adjust tool usage.
 
 ---
 
@@ -122,17 +144,41 @@ mkdir my-project && cd my-project
 guild init
 ```
 
-The wizard asks for team name, agent names, and default model. Produces a minimal `guild.yaml` with one agent per name and no routing rules — you add routing later.
+The wizard asks for team name, then loops per agent — name then one-line description — until you press Enter on a blank name:
+
+```
+Guild team setup
+----------------
+Team name [My Team]: Research Squad
+
+Agent name (press Enter when done): Mike
+What does Mike do? Researches corporate structures and ownership chains
+
+Agent name (press Enter when done): Sarah
+What does Sarah do? Writes summaries and wiki pages from research findings
+
+Agent name (press Enter when done):
+
+Default model [ollama/gemma4:26b]:
+```
+
+Produces stub charters (description in Role, TODOs for the rest) and a `_example.charter.md` reference file.
 
 ---
 
 ### Path C — Flags only (scripted setup)
 
 ```bash
-guild init --name "Research Team" --agents researcher,analyst,writer --model ollama/gemma4:26b
+guild init --name "Research Team" --agents "Mike:researches corporate structures,Sarah:writes summaries" --model ollama/gemma4:26b
 ```
 
-All flags, no prompts. Agent charters are created from a default template — edit them before running.
+Name-with-description format: `"Name:one line description"`. Names-only also works for backward compatibility:
+
+```bash
+guild init --name "Research Team" --agents researcher,analyst,writer
+```
+
+All flags, no prompts. Produces the same stub charters as the wizard.
 
 ---
 
@@ -653,16 +699,16 @@ If a tool raises an exception, Guild catches it, logs it, and returns a structur
 
 ### `guild create`
 
-Generate a complete team from a natural language description.
+Design a team through a multi-turn LLM conversation, then scaffold it.
 
 ```bash
-guild create "<description>" [--model MODEL] [--mock]
+guild create [--model MODEL] [--mock]
 ```
 
-- `--model` — model to use for generation and as the default agent model (default: `ollama/gemma4:26b`)
-- `--mock` — skip the LLM call, generate a deterministic two-agent team (useful for testing)
+- `--model` — model for the wizard conversation and as the default agent model (default: `ollama/gemma4:26b`)
+- `--mock` — skip the conversation, use a fixed two-agent team and auto-confirm (useful for testing and CI)
 
-Fails if `guild.yaml` already exists in the current directory.
+Fails if `guild.yaml` already exists in the current directory. Produces stub charters with the LLM-suggested description in each agent's Role section — edit the charters before running.
 
 ---
 
@@ -674,7 +720,9 @@ Scaffold a new team. Runs an interactive wizard if no flags are given.
 guild init [--name NAME] [--agents LIST] [--model MODEL]
 ```
 
-Safe to run multiple times — idempotent. Won't overwrite an existing `guild.yaml`.
+- `--agents` — comma-separated agents. Name only: `researcher,writer`. Name with description: `"Mike:researches corporate structures,Sarah:writes summaries"`.
+
+Safe to run multiple times — idempotent. Won't overwrite an existing `guild.yaml`. Always writes a `_example.charter.md` reference file alongside the stub charters.
 
 ---
 

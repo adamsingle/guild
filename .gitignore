@@ -24,3 +24,13 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+test-run/
+
+# Guild runtime state (created when running guild commands in this repo during development)
+.guild/
+wiki/
+guild.yaml
+
+# Claude Code
+.claude/
+CLAUDE.md

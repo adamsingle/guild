@@ -159,9 +159,17 @@ class TestGuildCreateFailures:
         )
         assert result.returncode != 0
 
-    def test_create_no_description_fails(self, project_dir):
-        result = run_guild(["create"], cwd=project_dir)
-        assert result.returncode != 0
+    def test_create_no_description_starts_wizard(self, project_dir):
+        # With the multi-turn wizard, guild create prompts interactively.
+        # Empty stdin causes the wizard to cancel gracefully.
+        result = subprocess.run(
+            [sys.executable, "-m", "guild.cli", "create"],
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            input="",
+        )
+        assert "project" in result.stdout.lower() or "cancelled" in result.stdout.lower()
 
     def test_create_does_not_overwrite_existing_yaml(self, project_dir):
         original = "name: existing\nagents:\n  a:\n    model: x\n"
