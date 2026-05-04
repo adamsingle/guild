@@ -4,15 +4,15 @@
 
 [![Status](https://img.shields.io/badge/status-pre--alpha-orange)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
-[![Python](https://img.shields.io/badge/python-3.8+-green)]()
+[![Python](https://img.shields.io/badge/python-3.9+-green)]()
 
-> ⚠️ **Pre-Alpha** — Guild is under active development. The architecture is stable but APIs will change before v1.0. See [DESIGN.md](./DESIGN.md) for the full roadmap and current build status.
+> ⚠️ **Pre-Alpha** — Guild is under active development. The architecture is stable but APIs may change before v1.0. See [DESIGN.md](./DESIGN.md) for the full roadmap and current milestone status.
 
 ---
 
 ## What is Guild?
 
-Guild is a lightweight multi-agent orchestration framework that lets you assemble a team of AI specialists — each with a defined role, persistent memory, and their own choice of model — and set them to work on any task.
+Guild is a lightweight multi-agent orchestration framework that lets you assemble a team of AI specialists — each with a defined role, persistent memory, and their own choice of model — and set them to work on any long-running task.
 
 It is deliberately **not** tied to any LLM provider, IDE, or cloud service. You can run an entire team locally for free using [Ollama](https://ollama.com), use cheap API models for coordination, expensive ones for heavy reasoning, or mix all of the above in a single team.
 
@@ -21,30 +21,30 @@ You: "Research this topic, synthesise the findings, and write a report"
 
   🔍 Researcher  — searching and reading sources...    ⎤
   🧠 Analyst     — extracting key concepts...           ⎥ running in parallel
-  ✍️  Writer      — drafting structure from spec...     ⎥
+  ✍️  Writer      — drafting from research...           ⎥
   🔎 Editor      — preparing quality criteria...        ⎦
 
   → Coordinator merges, chains follow-up work, logs every decision
 ```
 
-Knowledge compounds. Every session, each agent writes what it learned back to its `history.md`. Next session, it picks up where it left off. The team gets smarter the more you use it.
+Knowledge compounds. Every session, each agent writes what it learned back to a structured wiki. Next session, the relevant pages load automatically into context. The team gets smarter the more you use it.
 
 ---
 
 ## Why Guild?
 
-Most multi-agent frameworks are either locked to a single provider, require an internet connection and API keys to do anything useful, or treat agent state as ephemeral — gone the moment the session ends.
+Most multi-agent frameworks are locked to a single provider, require cloud API keys to do anything useful, or treat agent state as ephemeral — gone the moment the session ends.
 
-Guild is built around three principles that existing tools compromise on:
+Guild is built around three principles those tools compromise on:
 
 **1. Provider agnostic, genuinely.**
-Every agent in a team can use a different model from a different provider. Route cheap coordination tasks to a fast API model. Run heavy reasoning locally on Ollama. Pay for quality only where it matters. Changing a model is one line in a YAML file.
+Every agent can use a different model from a different provider. Route cheap tasks to a fast API model. Run heavy reasoning locally on Ollama. Changing a model is one line in YAML.
 
 **2. Zero-cost path.**
-A fully functional team — parallel execution, persistent memory, shared decisions — runs completely free using local Ollama models. No API key required to get started.
+A fully functional team — parallel execution, persistent memory, shared decisions — runs completely free using local Ollama models. No API key required.
 
 **3. Persistent by default.**
-Agents live as markdown files in your project. They accumulate knowledge across sessions. You commit them to git. Anyone who clones your repo gets the team — with all their history. This is not a chatbot with roles; it's a persistent crew of specialists.
+Agents live as markdown files in your project. They accumulate a structured wiki of knowledge across sessions. Commit `.guild/` and `wiki/` to git — anyone who clones the repo gets the team and everything it has learned.
 
 ---
 
@@ -52,12 +52,11 @@ Agents live as markdown files in your project. They accumulate knowledge across 
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.9+
 - [Ollama](https://ollama.com) running locally (for the zero-cost path)
 
 ```bash
-# Pull a recommended model
-ollama pull qwen2.5:14b
+ollama pull gemma4:26b
 ```
 
 ### Install
@@ -66,7 +65,7 @@ ollama pull qwen2.5:14b
 pip install guild-agents
 ```
 
-Or run from source:
+Or from source:
 
 ```bash
 git clone https://github.com/yourusername/guild
@@ -74,17 +73,36 @@ cd guild
 pip install -e .
 ```
 
+With provider extras:
+
+```bash
+pip install "guild-agents[claude]"     # + Anthropic SDK
+pip install "guild-agents[gemini]"     # + Google SDK
+pip install "guild-agents[openai]"     # + OpenAI SDK
+pip install "guild-agents[all]"        # all providers
+```
+
 ### Create your first team
+
+**Option A — LLM-generated (fastest):**
 
 ```bash
 mkdir my-project && cd my-project
+guild create "A team that researches topics and writes clear summaries"
+```
+
+Guild calls the LLM, generates a complete `guild.yaml` with routing rules and agent charters, and scaffolds the project. Ready to use immediately.
+
+**Option B — Interactive wizard:**
+
+```bash
 guild init
 ```
 
-Guild will ask you a few questions and scaffold a team. Or skip the wizard:
+**Option C — Flags only:**
 
 ```bash
-guild init --name "Research Team" --agents researcher,analyst,editor
+guild init --name "Research Team" --agents researcher,analyst,writer
 ```
 
 ### Run a task
@@ -101,284 +119,217 @@ guild chat
 
 ---
 
+## How It Works
+
+### The wiki memory model
+
+Guild uses a two-layer memory design:
+
+- **`wiki/`** — the knowledge base. Structured markdown pages that agents write during sessions using `write_wiki_page`. Pages persist forever, indexed by `wiki/index.json`. This is what compounds over months.
+- **`.guild/agents/{name}.history.md`** — process notes. A rolling window of the last 20 sessions per agent: what tasks were run, what was done. Never a knowledge store.
+
+At the start of each session, the relevant wiki pages load into context automatically. The agent knows what the team has already learned.
+
+### File structure
+
+```
+guild.yaml                         # Team configuration
+wiki/                              # The knowledge base (commit this)
+├── index.json                     # Auto-maintained page index
+├── entities/                      # Named entities (people, orgs, places)
+├── findings/                      # Confirmed discoveries and conclusions
+├── concepts/                      # Definitions and frameworks
+├── timelines/                     # Chronological reconstructions
+└── summaries/                     # Synthesised overviews
+.guild/                            # Operational state (commit this)
+├── team.md                        # Human-readable roster
+├── shared/
+│   ├── decisions.md               # Append-only coordinator decisions log
+│   └── context.md                 # Project facts all agents can read
+├── agents/
+│   ├── {name}.charter.md          # Agent identity (you edit this)
+│   ├── {name}.history.md          # Rolling session process notes
+│   └── {name}.history.archive.md  # Older sessions, preserved not deleted
+└── log/
+    └── session-{timestamp}.md     # Full trace of every session
+```
+
+---
+
 ## Team Configuration
 
 Teams are defined in `guild.yaml` — plain YAML, no code required.
 
 ```yaml
 name: Research Team
-coordinator: ollama/qwen2.5:14b   # routes tasks between agents
+
+coordinator:
+  model: ollama/gemma4:26b
+  mode: rules          # "rules" (keyword routing) or "llm" (LLM decides)
+  routing:
+    researcher: [research, find, search, investigate]
+    writer:     [write, summarise, draft, report]
 
 agents:
   researcher:
-    model: ollama/qwen2.5:14b
-    tools: [web_search, read_file, write_file]
-    charter: agents/researcher.md   # defines role, personality, constraints
+    model: ollama/gemma4:26b
+  writer:
+    model: claude/claude-haiku-4-5   # different model per agent
 
-  analyst:
-    model: ollama/qwen2.5:14b
-    tools: [read_file, write_file, python_exec]
-    charter: agents/analyst.md
-
-  editor:
-    model: gemini/gemini-2.0-flash  # cheap API model for polish
-    tools: [read_file, write_file]
-    charter: agents/editor.md
+settings:
+  max_tool_rounds: 20
+  history_window: 20
+  parallel: true
+  merge_strategy: llm_merge   # last_writer | append | llm_merge
 ```
 
-Each agent gets a `charter.md` — its identity, role, and operating constraints — and a `history.md` that accumulates what it has learned about your project over time.
-
-### Mixing providers
-
-```yaml
-agents:
-  strategist:
-    model: claude/claude-opus-4          # best reasoning for high-stakes decisions
-  researcher:
-    model: ollama/qwen2.5:14b            # free local model for volume work
-  coordinator:
-    model: gemini/gemini-2.0-flash       # fast + cheap for routing
-  coder:
-    model: openai/gpt-4o                 # if you prefer OpenAI for code
-```
-
----
-
-## What Gets Created
+### Provider strings
 
 ```
-.guild/
-├── team.md              # Active roster and routing rules
-├── shared/
-│   ├── decisions.md     # Append-only log of every decision made
-│   └── context.md       # Project-level facts all agents can read
-├── agents/
-│   ├── researcher.md        # Charter: role, tools, voice, constraints
-│   ├── researcher.history.md # Accumulated knowledge — grows each session
-│   ├── analyst.md
-│   └── analyst.history.md
-└── log/
-    └── session-{date}.md    # Full trace of every session
-
-guild.yaml               # Team configuration
+ollama/<model>        # local Ollama — zero cost, zero API key
+claude/<model>        # Anthropic API (requires pip install guild-agents[claude])
+gemini/<model>        # Google API   (requires pip install guild-agents[gemini])
+openai/<model>        # OpenAI API   (requires pip install guild-agents[openai])
 ```
-
-**Commit `.guild/` to your repo.** Your team, their history, and every decision they've made travels with the project.
 
 ---
 
 ## Supported Providers
 
-| Provider | Status | Notes |
+| Provider | Install | Notes |
 |---|---|---|
-| **Ollama** | ✅ Supported | Recommended for local/free use |
-| **Claude (Anthropic)** | ✅ Supported | Excellent for reasoning-heavy agents |
-| **Gemini (Google)** | ✅ Supported | Good balance of speed and cost |
-| **OpenAI** | ✅ Supported | GPT-4o and variants |
-| **Groq** | 🔜 Planned | Fast inference for high-throughput teams |
-| **Mistral** | 🔜 Planned | European/privacy-focused option |
-| **Custom / local** | 🔜 Planned | Bring your own OpenAI-compatible endpoint |
-
----
-
-## Built-in Tools
-
-Agents can be granted access to tools in their `guild.yaml` entry.
-
-| Tool | Description | Status |
-|---|---|---|
-| `read_file` | Read a file from the project | ✅ |
-| `write_file` | Write or update a file | ✅ |
-| `list_files` | List files matching a pattern | ✅ |
-| `search_files` | Full-text search across files | ✅ |
-| `web_search` | Search the web | ✅ |
-| `python_exec` | Execute Python in a sandbox | 🔜 Planned |
-| `shell` | Run shell commands (opt-in) | 🔜 Planned |
-| `http_request` | Make HTTP requests | 🔜 Planned |
-
-Custom tools can be added as Python functions — see [DESIGN.md](./DESIGN.md#custom-tools).
-
----
-
-## Use Cases
-
-Guild is domain-agnostic. The strongest use cases are ones where **all four of Guild's properties matter simultaneously** — the work needs privacy, runs for a long time, has a real cost constraint, and benefits from genuinely different specialist roles.
-
-**[Investigative Journalism](./USE_CASES.md#1-investigative-journalism)**
-Source Hunter + Document Analyst + Pattern Finder + Devil's Advocate + Legal Reviewer + Story Architect. Investigations run for months. Evidence compounds. Source confidentiality means cloud APIs are not an option. Local Ollama is the only viable path.
-
-**[Legal Aid](./USE_CASES.md#2-legal-aid)**
-Intake + Legal Researcher + Document Analyst + Strategy Advisor + Drafter. Attorney-client privilege means client data cannot go to the cloud. Cases run for months. Organisations are perpetually underfunded. This is exactly what the zero-cost local path is for.
-
-**[Personal Health Advocacy](./USE_CASES.md#3-personal-health-advocacy)**
-Medical Historian + Literature Researcher + Lab Analyst + Appointment Preparer. A health advocate that has read every lab result and clinic note over ten years is a different category of tool. Medical data cannot leave the machine.
-
-**[OSINT & Human Rights Investigation](./USE_CASES.md#4-investigative-osint-for-human-rights--accountability)**
-Collector + Entity Resolver + Verifier + Pattern Analyst + Documentation Writer. Operational security requires local execution. Investigations build for months. Human rights organisations have no AI budget.
-
-**[Systematic Literature Review](./USE_CASES.md#5-systematic-academic-literature-review)**
-Ingester + Methodology Critic + Synthesiser + Gap Analyst. The wiki pattern in its purest form — each paper adds to a compounding knowledge base. Runs for months. PhD students have no AI budget.
-
-**[NGO Policy Research](./USE_CASES.md#6-small-ngo--advocacy-organisation-policy-research)**
-Legislative Monitor + Evidence Builder + Impact Analyst + Communications Specialist + Grant Writer. Political sensitivity, multi-year campaigns, zero budget. Guild's zero-cost local path is the only viable option.
-
-**[LLM Wiki](./examples/wiki-team/)** (reference implementation)
-The use case that sparked Guild's development. A three-agent team — Researcher, Synthesizer, Editor — that builds a persistent, structured knowledge base from source documents. Ships as a ready-to-run example in `examples/wiki-team/`. See below for setup.
-
-> See [USE_CASES.md](./USE_CASES.md) for the full analysis of each use case — including why multi-agent beats single-agent, the exact team composition, and what the compounding artifact looks like over time.
-
----
-
-## Example: LLM Wiki Team
-
-The `examples/wiki-team/` directory contains a ready-to-run three-agent knowledge base team, ported from the standalone [LLM-wiki agent](https://github.com/karpathy/442a6bf555914893e9891c11519de94f).
-
-**The team:**
-
-| Agent | Role |
-|---|---|
-| **Researcher** | Ingests source documents — reads files, extracts entities and concepts, writes wiki pages |
-| **Synthesizer** | Cross-links ideas — queries the wiki, finds patterns across pages, writes summaries and findings |
-| **Editor** | Quality control — spots gaps, contradictions, and orphan pages; promotes and archives content |
-
-**Setup:**
-
-```bash
-# Copy the example to a new project directory
-cp -r examples/wiki-team/ ~/my-wiki && cd ~/my-wiki
-
-# Initialise the team (creates .guild/ and wiki/ directories)
-guild init --name "LLM Wiki" --agents researcher,synthesizer,editor
-
-# Drop source documents into raw/
-mkdir raw
-cp ~/papers/attention-is-all-you-need.pdf raw/
-```
-
-**Usage:**
-
-```bash
-# Researcher ingests a source — extracts entities and concepts into the wiki
-guild run "ingest raw/attention-is-all-you-need.pdf"
-
-# Synthesizer builds a cross-cutting summary from what the wiki now knows
-guild run "synthesise the key architectural ideas in transformer models"
-
-# Editor checks quality, finds gaps, promotes verified claims
-guild run "review and lint the wiki"
-```
-
-**How knowledge compounds:**
-
-Each ingest adds structured pages to `wiki/`. The synthesizer connects them into summaries. The editor keeps quality high. After ten ingests, the wiki is a dense, cross-referenced knowledge base — not a pile of isolated summaries.
-
-```
-wiki/
-├── index.json              # Auto-maintained page index
-├── entities/
-│   ├── transformer.md
-│   └── attention-mechanism.md
-├── concepts/
-│   ├── self-attention.md
-│   └── positional-encoding.md
-├── summaries/
-│   └── transformer-architecture-overview.md
-└── findings/
-    └── attention-beats-recurrence.md
-```
-
-Pages cross-reference each other via `related:` slugs. Open `wiki/` as an Obsidian vault to get a full graph view.
-
-**Zero-cost path:** All three agents default to `ollama/qwen2.5:14b`. No API key needed.
-
-**Mixed path:** Point the synthesizer at Claude for better cross-document reasoning — change one line in `guild.yaml`:
-
-```yaml
-synthesizer:
-  model: claude/claude-haiku-4-5   # stronger reasoning for synthesis
-```
+| **Ollama** | No extras | Recommended for local/free use. `ollama pull gemma4:26b` |
+| **Claude (Anthropic)** | `[claude]` | Excellent for reasoning-heavy agents |
+| **Gemini (Google)** | `[gemini]` | Good balance of speed and cost |
+| **OpenAI** | `[openai]` | GPT-4o and variants |
+| **Groq** | 🔜 Planned | Fast inference |
+| **Custom endpoint** | 🔜 Planned | LM Studio, vLLM, any OpenAI-compatible |
 
 ---
 
 ## CLI Reference
 
 ```
-guild init [--name NAME] [--agents LIST]    Scaffold a new team
-guild chat                                  Interactive session with your team  
-guild run "<task>"                          Run a one-shot task
-guild status                               Show team and session summary
-guild agent add <name>                     Add a new agent to the team
-guild agent remove <name>                  Remove an agent
-guild agent show <name>                    Show agent charter and history
-guild log                                  Show recent session logs
-guild decisions                            Show shared decisions log
-guild doctor                               Check your setup
+guild create "<description>"   Generate a team from a natural language description
+guild init                     Interactive setup wizard (or --name/--agents flags)
+guild run "<task>"             Run a one-shot task
+guild chat                     Interactive session with your team
+guild status                   Show team roster and last session summary
+guild agent add <name>         Add a new agent
+guild agent remove <name>      Remove an agent (archives files)
+guild agent show <name>        Show agent charter and history summary
+guild log [--n N]              Show recent session logs
+guild decisions [--n N]        Show recent entries from shared/decisions.md
+guild doctor                   Validate setup and repair index drift
+guild export [--output FILE]   Export full team state as a JSON snapshot
+guild import <file>            Restore team state from a snapshot
+guild index --rebuild          Reconstruct wiki/index.json from front matter scan
 ```
+
+Run `guild <command> --help` for full flag documentation.
+
+---
+
+## Built-in Tools
+
+Agents receive `write_wiki_page`, `query_wiki`, `read_file`, and `web_search` by default. Additional tools can be granted per-agent in `guild.yaml`.
+
+| Tool | Description |
+|---|---|
+| `write_wiki_page` | Create or replace a wiki page (validates front matter, updates index) |
+| `query_wiki` | Search the wiki by tags, type, related pages, or full text |
+| `read_file` | Read a project file |
+| `write_file` | Write a non-wiki file |
+| `append_file` | Append to a file |
+| `list_files` | List files matching a glob pattern |
+| `search_files` | Full-text search across files |
+| `web_search` | Search the web (DDG by default; configurable via env vars) |
+
+Custom tools can be registered as Python functions — see [USER_GUIDE.md](./USER_GUIDE.md#custom-tools).
 
 ---
 
 ## Programmatic Use
 
-Guild can be used as a Python library, not just a CLI:
-
 ```python
 from guild import Guild
 
+# Load from guild.yaml
 team = Guild.from_config("guild.yaml")
-
-result = await team.run(
-    "Analyse this dataset and produce a summary report",
-    context={"files": ["data/sales-q1.csv"]}
-)
-
+result = await team.run("Research fusion energy and write a summary")
 print(result.output)
-print(result.decisions)   # what the team decided along the way
+print(result.decisions)
+
+# Stream events in real time
+async for event in team.stream("Investigate Meridian Holdings"):
+    if event.type == "tool_call":
+        print(f"  → {event.tool}({event.args})")
+    elif event.type == "agent_response":
+        print(event.content)
 ```
+
+See [USER_GUIDE.md](./USER_GUIDE.md#python-library-api) for the full API.
 
 ---
 
-## Comparison
+## Example: LLM Wiki Team
 
-| | Guild | Squad | CrewAI | AutoGen | LangGraph |
-|---|---|---|---|---|---|
-| Provider agnostic | ✅ | ❌ Copilot only | Partial | Partial | ✅ |
-| Local / free path | ✅ | ❌ | Partial | Partial | ✅ |
-| Persistent memory | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Mixed-model teams | ✅ | ❌ | Partial | ❌ | ✅ |
-| Domain agnostic | ✅ | ❌ Code only | Partial | Partial | ✅ |
-| File-first / git-native | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Zero-code config | ✅ | ❌ | ❌ | ❌ | ❌ |
+The `examples/wiki-team/` directory is a ready-to-run three-agent knowledge base team.
+
+```bash
+cp -r examples/wiki-team/ ~/my-wiki && cd ~/my-wiki
+guild init --name "LLM Wiki" --agents researcher,synthesizer,editor
+mkdir raw && cp ~/papers/*.pdf raw/
+
+guild run "ingest raw/attention-is-all-you-need.pdf"
+guild run "synthesise the key architectural ideas across all ingested papers"
+guild run "review and lint the wiki"
+```
+
+After ten ingests the wiki is a dense, cross-referenced knowledge base. Open `wiki/` as an Obsidian vault for a graph view.
+
+---
+
+## Use Cases
+
+Guild's strongest use cases share four properties simultaneously: long time horizon, real cost constraint, privacy sensitivity, and genuine benefit from specialist roles.
+
+- **Investigative journalism** — months-long investigations, source confidentiality requires local execution
+- **Legal aid** — attorney-client privilege, perpetually underfunded orgs, cases run for months
+- **Personal health advocacy** — years of medical history, data cannot leave the machine
+- **OSINT / human rights** — operational security, no AI budget, months of evidence gathering
+- **Systematic literature review** — hundreds of papers, PhD students, no AI budget
+- **NGO policy research** — multi-year campaigns, political sensitivity, zero budget
+
+See [USE_CASES.md](./USE_CASES.md) for detailed team compositions and rationale.
 
 ---
 
 ## Roadmap
 
-See [DESIGN.md](./DESIGN.md) for the detailed technical roadmap and current milestone status.
+| Milestone | Status |
+|---|---|
+| 1 — Core runtime (providers, agent loop, tools, wiki) | ✅ |
+| 2 — Team coordination (routing, sequential multi-agent, shared memory) | ✅ |
+| 3 — Parallel execution (async dispatch, staging, merge strategies) | ✅ |
+| 4 — CLI & developer experience | ✅ |
+| 5 — Reference use case (LLM Wiki team) | ✅ |
+| 6 — Python library interface (`Guild` class, `run`, `stream`, `register_tool`) | ✅ |
+| 7 — LLM-assisted team creation (`guild create`) | ✅ |
 
-**Near term**
-- [x] Milestone 1: Core runtime — provider abstraction, single agent loop, tool system
-- [x] Milestone 2: Team coordination — routing, sequential multi-agent, shared memory
-- [x] Milestone 3: Parallel execution — async dispatch, staging, merge
-- [x] Milestone 4: CLI & first-run experience
-- [x] Milestone 5: Reference use case — LLM Wiki team (`examples/wiki-team/`)
-
-**Later**
-- [ ] Plugin/marketplace for community agent templates
-- [ ] Web UI for monitoring parallel agents
-- [ ] More providers (Groq, Mistral, custom endpoints)
-- [ ] Agent-to-agent communication (not just coordinator-mediated)
+See [DESIGN.md](./DESIGN.md) for the detailed technical design and decisions log.
 
 ---
 
 ## Contributing
 
-Guild is early-stage and very open to contributions. See [CONTRIBUTING.md](./CONTRIBUTING.md) for how to get involved. The biggest areas of need are provider integrations, built-in tools, and example use-case configurations.
+See [CONTRIBUTING.md](./CONTRIBUTING.md). Most useful areas: additional provider integrations (Groq, custom endpoints), `python_exec` / `shell` tool implementations, and example team configurations for new use cases.
 
 ---
 
 ## License
 
-MIT — do whatever you want with it.
+MIT.
 
 ---
 
