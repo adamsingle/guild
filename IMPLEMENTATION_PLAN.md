@@ -146,7 +146,7 @@ Answer directly for simple questions that don't require specialist work.
 - `delegate_to_agent` with unknown agent returns structured error dict, not exception.
 - Conductor event stream includes `delegate_to_agent` call event.
 
-**Status:** Not Started
+**Status:** Complete
 
 ---
 

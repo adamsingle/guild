@@ -270,6 +270,7 @@ class TestChatAgentFlag:
         assert "[arthur]" in result.stdout
 
     def test_chat_response_attribution_without_agent_flag(self, project_dir):
+        # Without --agent, conductor mode is active — response is prefixed [conductor]
         init_project(project_dir, ["researcher"])
         result = run_guild(
             ["chat", "--mock"],
@@ -277,7 +278,7 @@ class TestChatAgentFlag:
             stdin="Hello\nquit\n",
         )
         assert result.returncode == 0
-        assert "[researcher]" in result.stdout
+        assert "[conductor]" in result.stdout
 
     def test_chat_without_agent_flag_still_exits_zero(self, project_dir):
         init_project(project_dir, ["researcher"])
@@ -287,3 +288,193 @@ class TestChatAgentFlag:
             stdin="quit\n",
         )
         assert result.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# Stage 3 — delegate_to_agent tool (unit tests)
+# ---------------------------------------------------------------------------
+
+class TestDelegateToAgentTool:
+    @pytest.mark.asyncio
+    async def test_returns_agent_output(self, project_dir):
+        from guild.agent import make_delegate_to_agent_tool, run_agent
+        from unittest.mock import AsyncMock, MagicMock
+        from guild.providers import ProviderResponse, TokenUsage
+
+        _init_project_scaffold(project_dir, agents=["arthur"])
+
+        mock_provider = MagicMock()
+        mock_provider.chat = AsyncMock(return_value=ProviderResponse(
+            content="Arthur's answer.",
+            tool_calls=[],
+            finish_reason="stop",
+            usage=TokenUsage(10, 5),
+            raw={},
+        ))
+
+        agents_config = {"arthur": {"model": "ollama/test"}}
+        delegate_fn = make_delegate_to_agent_tool(
+            project_dir=project_dir,
+            agents_config=agents_config,
+            make_provider_fn=lambda model: mock_provider,
+        )
+
+        result = await delegate_fn(agent="arthur", task="find something")
+        assert result == "Arthur's answer."
+
+    @pytest.mark.asyncio
+    async def test_unknown_agent_returns_error_dict_not_exception(self, project_dir):
+        from guild.agent import make_delegate_to_agent_tool
+        import json
+
+        _init_project_scaffold(project_dir, agents=["arthur"])
+        agents_config = {"arthur": {"model": "ollama/test"}}
+        delegate_fn = make_delegate_to_agent_tool(
+            project_dir=project_dir,
+            agents_config=agents_config,
+            make_provider_fn=lambda model: None,
+        )
+
+        result = await delegate_fn(agent="nobody", task="do something")
+        parsed = json.loads(result)
+        assert parsed["error"] == "unknown_agent"
+        assert parsed["recoverable"] is True
+        assert "nobody" in parsed["message"]
+
+    @pytest.mark.asyncio
+    async def test_tool_def_attached(self, project_dir):
+        from guild.agent import make_delegate_to_agent_tool
+
+        _init_project_scaffold(project_dir, agents=["arthur"])
+        agents_config = {"arthur": {"model": "ollama/test"}}
+        delegate_fn = make_delegate_to_agent_tool(
+            project_dir=project_dir,
+            agents_config=agents_config,
+            make_provider_fn=lambda model: None,
+        )
+
+        tool_def = getattr(delegate_fn, "_guild_tool_def", None)
+        assert tool_def is not None
+        assert tool_def.name == "delegate_to_agent"
+
+    @pytest.mark.asyncio
+    async def test_delegate_call_event_emitted(self, project_dir):
+        from guild.agent import make_delegate_to_agent_tool
+        from unittest.mock import AsyncMock, MagicMock
+        from guild.providers import ProviderResponse, TokenUsage
+
+        _init_project_scaffold(project_dir, agents=["arthur"])
+
+        mock_provider = MagicMock()
+        mock_provider.chat = AsyncMock(return_value=ProviderResponse(
+            content="Done.",
+            tool_calls=[],
+            finish_reason="stop",
+            usage=TokenUsage(10, 5),
+            raw={},
+        ))
+
+        events = []
+
+        def capture_event(event_type, data):
+            events.append((event_type, data))
+
+        agents_config = {"arthur": {"model": "ollama/test"}}
+        delegate_fn = make_delegate_to_agent_tool(
+            project_dir=project_dir,
+            agents_config=agents_config,
+            make_provider_fn=lambda model: mock_provider,
+            on_event=capture_event,
+        )
+
+        await delegate_fn(agent="arthur", task="do the thing")
+        delegate_events = [e for e in events if e[0] == "delegate_call"]
+        assert len(delegate_events) == 1
+        assert delegate_events[0][1]["agent"] == "arthur"
+
+
+# ---------------------------------------------------------------------------
+# Stage 3 — conductor mode CLI integration
+# ---------------------------------------------------------------------------
+
+class TestConductorMode:
+    def test_conductor_mode_exits_zero(self, project_dir):
+        init_project(project_dir, ["researcher"])
+        result = run_guild(
+            ["chat", "--mock"],
+            cwd=project_dir,
+            stdin="quit\n",
+        )
+        assert result.returncode == 0
+
+    def test_conductor_mode_produces_output(self, project_dir):
+        init_project(project_dir, ["researcher"])
+        result = run_guild(
+            ["chat", "--mock"],
+            cwd=project_dir,
+            stdin="Hello\nquit\n",
+        )
+        assert result.returncode == 0
+        assert "[conductor]" in result.stdout
+
+    def test_conductor_prompt_contains_team_name(self, project_dir):
+        from guild.cli import _build_conductor_prompt
+        agents_config = {
+            "arthur": {"model": "ollama/test"},
+            "quinn": {"model": "ollama/test"},
+        }
+        prompt = _build_conductor_prompt(
+            team_name="Acme Research",
+            agents_config=agents_config,
+            agents_dir=project_dir / ".guild" / "agents",
+        )
+        assert "Acme Research" in prompt
+
+    def test_conductor_prompt_contains_agent_names(self, project_dir):
+        from guild.cli import _build_conductor_prompt
+        agents_config = {
+            "arthur": {"model": "ollama/test"},
+            "quinn": {"model": "ollama/test"},
+        }
+        prompt = _build_conductor_prompt(
+            team_name="My Team",
+            agents_config=agents_config,
+            agents_dir=project_dir / ".guild" / "agents",
+        )
+        assert "arthur" in prompt
+        assert "quinn" in prompt
+
+    def test_conductor_prompt_contains_delegation_instruction(self, project_dir):
+        from guild.cli import _build_conductor_prompt
+        prompt = _build_conductor_prompt(
+            team_name="My Team",
+            agents_config={"arthur": {"model": "ollama/test"}},
+            agents_dir=project_dir / ".guild" / "agents",
+        )
+        assert "delegate_to_agent" in prompt
+
+    def test_conductor_prompt_includes_charter_role(self, project_dir):
+        from guild.cli import _build_conductor_prompt
+        _init_project_scaffold(project_dir, agents=["arthur"])
+        charter_path = project_dir / ".guild" / "agents" / "arthur.charter.md"
+        charter_path.write_text(
+            "# Arthur\n\n## Role\nResearches building codes and regulations.\n\n## Tools\n- read_file\n",
+            encoding="utf-8",
+        )
+        prompt = _build_conductor_prompt(
+            team_name="My Team",
+            agents_config={"arthur": {"model": "ollama/test"}},
+            agents_dir=project_dir / ".guild" / "agents",
+        )
+        assert "Researches building codes" in prompt
+
+    def test_agent_flag_bypasses_conductor(self, project_dir):
+        init_project(project_dir, ["researcher"])
+        result = run_guild(
+            ["chat", "--agent", "researcher", "--mock"],
+            cwd=project_dir,
+            stdin="Hello\nquit\n",
+        )
+        assert result.returncode == 0
+        assert "[researcher]" in result.stdout
+        assert "[conductor]" not in result.stdout

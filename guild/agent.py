@@ -199,19 +199,24 @@ async def run_agent(
     on_event: EventCallback | None = None,
     wiki_write_lock: "asyncio.Lock | None" = None,
     extra_tools: list | None = None,
+    system_prompt_override: str | None = None,
 ) -> AgentResult:
     """Run a single agent on a task. Returns AgentResult.
 
     wiki_write_lock: optional asyncio.Lock shared across parallel agents to
       serialise write_wiki_page calls and prevent content conflicts.
 
+    system_prompt_override: when provided, skips load_agent_context and uses
+      this string directly as the system prompt (conductor mode).
+
     on_event is called with (event_type, data) at each step:
-      llm_call      {"round": int, "message_count": int}
-      llm_response  {"round": int, "content": str, "finish_reason": str,
-                     "tool_calls": int, "input_tokens": int, "output_tokens": int}
-      tool_call     {"round": int, "name": str, "arguments": dict}
-      tool_result   {"round": int, "name": str, "result": str}
-      error         {"message": str}
+      llm_call        {"round": int, "message_count": int}
+      llm_response    {"round": int, "content": str, "finish_reason": str,
+                       "tool_calls": int, "input_tokens": int, "output_tokens": int}
+      tool_call       {"round": int, "name": str, "arguments": dict}
+      tool_result     {"round": int, "name": str, "result": str}
+      delegate_call   {"agent": str, "task": str}
+      error           {"message": str}
     """
     import asyncio
 
@@ -231,16 +236,20 @@ async def run_agent(
     log_lines: list[str] = [f"Task: {task}", f"Agent: {agent}", f"Session: {session_id}", ""]
 
     # --- Assemble context ---
-    ctx = load_agent_context(
-        project_dir=root,
-        agent=agent,
-        task=task,
-        history_window=history_window,
-    )
-    log_lines.append(f"Wiki pages loaded: {len(ctx.wiki_pages)}")
+    if system_prompt_override is not None:
+        system_content = system_prompt_override
+        log_lines.append("Context: system_prompt_override (conductor mode)")
+    else:
+        ctx = load_agent_context(
+            project_dir=root,
+            agent=agent,
+            task=task,
+            history_window=history_window,
+        )
+        log_lines.append(f"Wiki pages loaded: {len(ctx.wiki_pages)}")
+        system_content = _build_system_prompt(ctx)
 
     # --- Build initial messages ---
-    system_content = _build_system_prompt(ctx)
     messages: list[Message] = [
         Message(role="system", content=system_content),
         Message(role="user", content=task),
@@ -416,3 +425,65 @@ def _build_history_entry(task: str, tool_calls: int, wiki_pages: list[str], part
     if wiki_pages:
         lines.append(f"Wiki changes: {', '.join(wiki_pages)}")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Conductor support
+# ---------------------------------------------------------------------------
+
+def make_delegate_to_agent_tool(
+    project_dir: Path,
+    agents_config: dict,
+    make_provider_fn: Any,
+    on_event: EventCallback | None = None,
+) -> Any:
+    """Return an async callable usable as an extra_tool in conductor mode.
+
+    The returned function has a _guild_tool_def attribute so run_agent can
+    register it automatically. When called by the conductor's LLM it runs
+    the named agent and returns its output string.
+    """
+    tool_def = ToolDef(
+        name="delegate_to_agent",
+        description=(
+            "Delegate a task to a specialist agent and return their response. "
+            "Use this when the user's request requires specialist knowledge or action."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "string",
+                    "description": "Name of the agent to delegate to (must match team roster)",
+                },
+                "task": {
+                    "type": "string",
+                    "description": "Clear task description for the agent",
+                },
+            },
+            "required": ["agent", "task"],
+        },
+    )
+
+    async def delegate_to_agent(agent: str, task: str) -> str:
+        if agent not in agents_config:
+            available = list(agents_config.keys())
+            return json.dumps({
+                "error": "unknown_agent",
+                "message": f"Agent {agent!r} not found. Available agents: {available}",
+                "recoverable": True,
+            })
+        cfg = agents_config[agent]
+        model = cfg.get("model", "ollama/gemma4:26b") if isinstance(cfg, dict) else "ollama/gemma4:26b"
+        provider = make_provider_fn(model)
+        _emit(on_event, "delegate_call", {"agent": agent, "task": task})
+        result = await run_agent(
+            project_dir=project_dir,
+            agent=agent,
+            task=task,
+            provider=provider,
+        )
+        return result.output
+
+    delegate_to_agent._guild_tool_def = tool_def
+    return delegate_to_agent

@@ -1007,6 +1007,75 @@ def cmd_import(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Conductor helpers
+# ---------------------------------------------------------------------------
+
+def _read_charter_role(agents_dir: Path, agent_name: str) -> str:
+    """Return the first non-empty line of the ## Role section in a charter file."""
+    charter_path = agents_dir / f"{agent_name}.charter.md"
+    if not charter_path.exists():
+        return ""
+    text = charter_path.read_text(encoding="utf-8")
+    in_role = False
+    for line in text.splitlines():
+        if line.strip() == "## Role":
+            in_role = True
+            continue
+        if in_role:
+            if line.startswith("## "):
+                break
+            if line.strip():
+                return line.strip()
+    return ""
+
+
+def _build_conductor_prompt(team_name: str, agents_config: dict, agents_dir: Path) -> str:
+    roster_lines = []
+    for agent_name in agents_config:
+        desc = _read_charter_role(agents_dir, agent_name)
+        entry = f"  - {agent_name}: {desc}" if desc else f"  - {agent_name}"
+        roster_lines.append(entry)
+    roster = "\n".join(roster_lines)
+
+    return (
+        f"You are the Guild conductor for {team_name}.\n"
+        f"Your role: understand the user's request, decide whether to answer directly\n"
+        f"or delegate to a specialist agent, and synthesise a clear response.\n"
+        f"\n"
+        f"Team roster:\n"
+        f"{roster}\n"
+        f"\n"
+        f"To delegate work to an agent, call delegate_to_agent(agent=\"name\", task=\"...\").\n"
+        f"Delegation is sequential — wait for each result before deciding next steps.\n"
+        f"You may delegate to multiple agents in sequence if the task requires it.\n"
+        f"Answer directly for simple questions that don't require specialist work.\n"
+    )
+
+
+def _get_conductor_model(config: dict, agents_config: dict) -> str:
+    coordinator = config.get("coordinator", {})
+    if isinstance(coordinator, dict) and coordinator.get("model"):
+        return coordinator["model"]
+    for cfg in agents_config.values():
+        if isinstance(cfg, dict) and cfg.get("model"):
+            return cfg["model"]
+    return "ollama/gemma4:26b"
+
+
+def _make_conductor_event_handler(verbose: bool, task: str):
+    """Return an event handler that always prints delegation and optionally all events."""
+    verbose_handle = _make_verbose_handler(task) if verbose else None
+
+    def handle(event_type: str, data: dict) -> None:
+        if event_type == "delegate_call":
+            print(f"  [conductor → {data['agent']}]")
+        elif verbose_handle is not None:
+            verbose_handle(event_type, data)
+
+    return handle
+
+
+# ---------------------------------------------------------------------------
 # guild chat
 # ---------------------------------------------------------------------------
 
@@ -1066,25 +1135,61 @@ def cmd_chat(args: argparse.Namespace) -> int:
             print("Session ended.")
             break
 
-        on_event = _make_verbose_handler(user_input) if args.verbose else None
-
-        try:
-            result = asyncio.run(
-                run_team(
-                    project_dir=project_dir,
-                    task=user_input,
-                    config=config,
-                    make_provider=make_provider,
-                    agent_override=agent_override,
-                    max_tool_rounds=max_tool_rounds,
-                    history_window=history_window,
-                    on_event=on_event,
+        if agent_override:
+            # Direct-agent mode (Stage 2): bypass conductor, route to named agent.
+            on_event = _make_verbose_handler(user_input) if args.verbose else None
+            try:
+                result = asyncio.run(
+                    run_team(
+                        project_dir=project_dir,
+                        task=user_input,
+                        config=config,
+                        make_provider=make_provider,
+                        agent_override=agent_override,
+                        max_tool_rounds=max_tool_rounds,
+                        history_window=history_window,
+                        on_event=on_event,
+                    )
                 )
+                responding_agent = result.agents_used[0] if result.agents_used else agent_override
+                print(f"\n[{responding_agent}]: {result.output}\n")
+            except Exception as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+        else:
+            # Conductor mode (Stage 3): run built-in conductor with delegate_to_agent.
+            from guild.agent import run_agent, make_delegate_to_agent_tool
+
+            conductor_prompt = _build_conductor_prompt(
+                team_name=team_name,
+                agents_config=agents_config,
+                agents_dir=project_dir / ".guild" / "agents",
             )
-            responding_agent = result.agents_used[0] if result.agents_used else "agent"
-            print(f"\n[{responding_agent}]: {result.output}\n")
-        except Exception as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            conductor_model = _get_conductor_model(config, agents_config)
+            conductor_provider = make_provider(conductor_model)
+            on_event = _make_conductor_event_handler(verbose=args.verbose, task=user_input)
+            delegate_fn = make_delegate_to_agent_tool(
+                project_dir=project_dir,
+                agents_config=agents_config,
+                make_provider_fn=make_provider,
+                on_event=on_event,
+            )
+            try:
+                result = asyncio.run(
+                    run_agent(
+                        project_dir=project_dir,
+                        agent="conductor",
+                        task=user_input,
+                        provider=conductor_provider,
+                        max_tool_rounds=max_tool_rounds,
+                        history_window=history_window,
+                        on_event=on_event,
+                        extra_tools=[delegate_fn],
+                        system_prompt_override=conductor_prompt,
+                    )
+                )
+                print(f"\n[conductor]: {result.output}\n")
+            except Exception as exc:
+                print(f"Error: {exc}", file=sys.stderr)
 
     return 0
 
