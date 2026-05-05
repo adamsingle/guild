@@ -32,6 +32,7 @@ class AgentContext:
     recent_history: str
     shared_context: str
     task: str = ""
+    team_context: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -297,13 +298,69 @@ def load_agent_context(
     # Relevant wiki pages
     wiki_pages = _load_relevant_wiki_pages(root / "wiki", task)
 
+    # Team context
+    team_context = _build_team_context(root, agent)
+
     return AgentContext(
         charter=charter,
         wiki_pages=wiki_pages,
         recent_history=recent_history,
         shared_context=shared_context,
         task=task,
+        team_context=team_context,
     )
+
+
+def _build_team_context(root: Path, current_agent: str) -> str:
+    """Read .guild/team.md and return a short team-awareness blurb.
+
+    Returns empty string if team.md does not exist (safe fallback).
+    """
+    team_path = root / ".guild" / "team.md"
+    if not team_path.exists():
+        return ""
+
+    text = team_path.read_text(encoding="utf-8")
+
+    # Extract team name from first # heading
+    team_name = ""
+    for line in text.splitlines():
+        if line.startswith("# "):
+            team_name = line[2:].strip()
+            break
+
+    # Extract agent names from the markdown table (skip header rows)
+    agent_names: list[str] = []
+    in_table = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("| Agent"):
+            in_table = True
+            continue
+        if in_table and stripped.startswith("|---"):
+            continue
+        if in_table and stripped.startswith("|"):
+            parts = [p.strip() for p in stripped.split("|")]
+            # parts[0] is empty (before first |), parts[1] is agent name
+            if len(parts) >= 2 and parts[1]:
+                agent_names.append(parts[1])
+        elif in_table:
+            break
+
+    if not team_name and not agent_names:
+        return ""
+
+    others = [n for n in agent_names if n.lower() != current_agent.lower()]
+    others_str = ", ".join(others) if others else "none"
+
+    lines = [
+        f"## Team: {team_name}",
+        f"You are {current_agent}. Other agents on this team: {others_str}.",
+        f"Charter files: .guild/agents/{{name}}.charter.md",
+        "Wiki: wiki/  (use query_wiki or read_file to access knowledge)",
+        "Shared context: .guild/shared/context.md",
+    ]
+    return "\n".join(lines)
 
 
 def _load_relevant_wiki_pages(wiki_dir: Path, task: str) -> list[dict]:

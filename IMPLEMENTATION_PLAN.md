@@ -73,7 +73,7 @@ questions the conductor may answer directly without delegating (one call).
 - `_build_system_prompt` includes team name and agent names.
 - `team_context` is empty-safe (no crash if `team.md` missing).
 
-**Status:** Not Started
+**Status:** Complete
 
 ---
 

@@ -385,7 +385,12 @@ def _write_session_log(root: Path, session_id: str, content: str) -> None:
 
 def _build_system_prompt(ctx) -> str:
     """Assemble the system prompt from AgentContext."""
-    parts = [ctx.charter]
+    parts = []
+
+    if ctx.team_context.strip():
+        parts.append(ctx.team_context)
+
+    parts.append(ctx.charter)
 
     if ctx.shared_context.strip():
         parts.append(f"\n## Project Context\n{ctx.shared_context}")
