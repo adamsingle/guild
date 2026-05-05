@@ -93,7 +93,7 @@ questions the conductor may answer directly without delegating (one call).
 - `guild chat --agent arthur` with `--mock` exits 0 and routes to arthur.
 - Response attribution printed to stdout.
 
-**Status:** Not Started
+**Status:** Complete
 
 ---
 

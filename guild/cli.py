@@ -1024,6 +1024,11 @@ def cmd_chat(args: argparse.Namespace) -> int:
         print("Error: no agents defined in guild.yaml", file=sys.stderr)
         return 1
 
+    agent_override = getattr(args, "agent", None)
+    if agent_override and agent_override not in agents_config:
+        print(f"Error: agent {agent_override!r} not found in guild.yaml", file=sys.stderr)
+        return 1
+
     if args.mock:
         def make_provider(model_str: str):
             return _MockProvider()
@@ -1041,7 +1046,10 @@ def cmd_chat(args: argparse.Namespace) -> int:
     history_window = int(settings.get("history_window", 20) or 20)
 
     team_name = config.get("name", "Guild")
-    print(f"Guild chat — {team_name}")
+    header = f"Guild chat — {team_name}"
+    if agent_override:
+        header += f" (talking to: {agent_override})"
+    print(header)
     print("Type 'quit' or 'exit' to end the session.\n")
 
     while True:
@@ -1067,13 +1075,14 @@ def cmd_chat(args: argparse.Namespace) -> int:
                     task=user_input,
                     config=config,
                     make_provider=make_provider,
-                    agent_override=None,
+                    agent_override=agent_override,
                     max_tool_rounds=max_tool_rounds,
                     history_window=history_window,
                     on_event=on_event,
                 )
             )
-            print(f"\n{result.output}\n")
+            responding_agent = result.agents_used[0] if result.agents_used else "agent"
+            print(f"\n[{responding_agent}]: {result.output}\n")
         except Exception as exc:
             print(f"Error: {exc}", file=sys.stderr)
 
@@ -1402,6 +1411,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # guild chat
     p_chat = sub.add_parser("chat", help="Interactive session.")
+    p_chat.add_argument("--agent", help="Talk directly to this agent (bypasses routing)")
     p_chat.add_argument("--mock", action="store_true", help="Use mock provider")
     p_chat.add_argument("--verbose", action="store_true", help="Show tool calls in real time")
 

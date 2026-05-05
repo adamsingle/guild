@@ -1,8 +1,12 @@
 """Tests for Milestone 9 — Guild Conductor.
 
 Stage 1: Team context in every agent's system prompt.
+Stage 2: guild chat --agent flag and response attribution.
 """
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -11,10 +15,45 @@ import pytest
 from guild.agent import _build_system_prompt
 from guild.persistence import (
     AgentContext,
-    init_project,
+    init_project as _init_project_scaffold,
     load_agent_context,
     write_team_md,
 )
+
+
+# ---------------------------------------------------------------------------
+# Subprocess helpers (mirror pattern from test_cli_milestone4.py)
+# ---------------------------------------------------------------------------
+
+def run_guild(
+    args: list[str],
+    cwd: Path,
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "guild.cli"] + args,
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        env=os.environ.copy(),
+        input=stdin,
+    )
+
+
+def init_project(
+    project_dir: Path,
+    agents: list[str],
+    name: str = "Test Team",
+    model: str = "ollama/test",
+) -> None:
+    """Init project and write a minimal guild.yaml."""
+    agent_str = ",".join(agents)
+    run_guild(["init", "--name", name, "--agents", agent_str, "--model", model], cwd=project_dir)
+    agents_block = "\n".join(f"  {a}:\n    model: {model}" for a in agents)
+    (project_dir / "guild.yaml").write_text(
+        f"name: {name}\nagents:\n{agents_block}\n",
+        encoding="utf-8",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -121,8 +160,8 @@ class TestLoadAgentContextTeamContext:
         assert "arthur" not in others_portion
 
     def test_team_context_empty_when_team_md_missing(self, project_dir):
-        init_project(project_dir, agents=["arthur"])
-        # No team.md written
+        # Use the low-level scaffold — does NOT write team.md
+        _init_project_scaffold(project_dir, agents=["arthur"])
 
         ctx = load_agent_context(project_dir, agent="arthur", task="test")
         assert ctx.team_context == ""
@@ -177,3 +216,74 @@ class TestBuildSystemPromptTeamContext:
         ctx = _minimal_context(charter="# Arthur\nDoes research.", team_context="")
         prompt = _build_system_prompt(ctx)
         assert "# Arthur" in prompt
+
+
+# ---------------------------------------------------------------------------
+# Stage 2 — guild chat --agent flag and response attribution
+# ---------------------------------------------------------------------------
+
+class TestChatAgentFlag:
+    def test_chat_agent_flag_exits_zero(self, project_dir):
+        init_project(project_dir, ["arthur", "quinn"])
+        result = run_guild(
+            ["chat", "--agent", "arthur", "--mock"],
+            cwd=project_dir,
+            stdin="quit\n",
+        )
+        assert result.returncode == 0
+
+    def test_chat_agent_flag_unknown_agent_exits_nonzero(self, project_dir):
+        init_project(project_dir, ["arthur"])
+        result = run_guild(
+            ["chat", "--agent", "nobody", "--mock"],
+            cwd=project_dir,
+            stdin="quit\n",
+        )
+        assert result.returncode != 0
+
+    def test_chat_agent_flag_unknown_agent_error_message(self, project_dir):
+        init_project(project_dir, ["arthur"])
+        result = run_guild(
+            ["chat", "--agent", "nobody", "--mock"],
+            cwd=project_dir,
+            stdin="quit\n",
+        )
+        assert "nobody" in result.stderr
+
+    def test_chat_agent_flag_shown_in_header(self, project_dir):
+        init_project(project_dir, ["arthur", "quinn"])
+        result = run_guild(
+            ["chat", "--agent", "arthur", "--mock"],
+            cwd=project_dir,
+            stdin="quit\n",
+        )
+        assert "arthur" in result.stdout
+
+    def test_chat_response_attribution_with_agent_flag(self, project_dir):
+        init_project(project_dir, ["arthur", "quinn"])
+        result = run_guild(
+            ["chat", "--agent", "arthur", "--mock"],
+            cwd=project_dir,
+            stdin="Hello\nquit\n",
+        )
+        assert result.returncode == 0
+        assert "[arthur]" in result.stdout
+
+    def test_chat_response_attribution_without_agent_flag(self, project_dir):
+        init_project(project_dir, ["researcher"])
+        result = run_guild(
+            ["chat", "--mock"],
+            cwd=project_dir,
+            stdin="Hello\nquit\n",
+        )
+        assert result.returncode == 0
+        assert "[researcher]" in result.stdout
+
+    def test_chat_without_agent_flag_still_exits_zero(self, project_dir):
+        init_project(project_dir, ["researcher"])
+        result = run_guild(
+            ["chat", "--mock"],
+            cwd=project_dir,
+            stdin="quit\n",
+        )
+        assert result.returncode == 0
