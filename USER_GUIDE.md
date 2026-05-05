@@ -214,7 +214,21 @@ Prints each LLM call, tool invocation, and tool result as it happens.
 guild chat
 ```
 
-Loop until you type `quit` or `exit`. Each message is routed through the coordinator. Good for exploratory work or debugging agent behaviour.
+Loop until you type `quit` or `exit`. By default, messages go to the **built-in conductor** — an agent that reads your team roster and decides whether to answer directly or delegate to a specialist. Every response is prefixed with the agent that produced it:
+
+```
+[conductor]: I'll have the researcher look into that.
+  [conductor → researcher]
+[conductor]: The researcher found the following...
+```
+
+To talk directly to one agent, bypassing the conductor:
+
+```bash
+guild chat --agent researcher
+```
+
+Good for exploratory work, debugging individual agent behaviour, or when you know exactly which specialist you need.
 
 ### Testing without a real LLM
 
@@ -747,8 +761,14 @@ Exit code 0 on success, non-zero on error.
 Interactive session. Loops until `quit` or `exit`.
 
 ```bash
-guild chat [--verbose] [--mock]
+guild chat [--agent NAME] [--verbose] [--mock]
 ```
+
+By default, `guild chat` runs in **conductor mode**. The conductor reads your team roster (agent names and their Role descriptions) and decides for each message whether to answer directly or delegate to a specialist agent using `delegate_to_agent`. Every response is prefixed `[conductor]:` and any delegation is shown inline as `[conductor → agent]`.
+
+- `--agent NAME` — bypass the conductor and talk directly to the named agent. Every response is prefixed `[name]:`. The agent name must exist in `guild.yaml`.
+- `--verbose` — print LLM calls and tool events in real time
+- `--mock` — use a mock provider (no real LLM call)
 
 ---
 

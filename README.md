@@ -215,7 +215,7 @@ openai/<model>        # OpenAI API   (requires pip install guild-agents[openai])
 guild create               Design a team via LLM conversation, then scaffold it
 guild init                 Interactive setup wizard (or --name/--agents flags)
 guild run "<task>"             Run a one-shot task
-guild chat                     Interactive session with your team
+guild chat [--agent NAME]      Interactive session (conductor mode by default)
 guild status                   Show team roster and last session summary
 guild agent add <name>         Add a new agent
 guild agent remove <name>      Remove an agent (archives files)
@@ -318,6 +318,8 @@ See [USE_CASES.md](./USE_CASES.md) for detailed team compositions and rationale.
 | 5 — Reference use case (LLM Wiki team) | ✅ |
 | 6 — Python library interface (`Guild` class, `run`, `stream`, `register_tool`) | ✅ |
 | 7 — LLM-assisted team creation (`guild create`) | ✅ |
+| 8 — Improved team creation (per-agent descriptions, multi-turn wizard) | ✅ |
+| 9 — Guild conductor (`guild chat` with built-in conductor and `--agent` flag) | ✅ |
 
 See [DESIGN.md](./DESIGN.md) for the detailed technical design and decisions log.
 
