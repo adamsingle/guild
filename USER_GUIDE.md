@@ -55,6 +55,16 @@ pip install "guild-agents[all] @ git+https://github.com/adamsingle/guild.git"
 
 By default Guild has **zero mandatory dependencies** — the Ollama path works out of the box. Install provider extras only for the APIs you use.
 
+### Updating
+
+To update to the latest version from the main branch:
+
+```bash
+pip install --upgrade "guild-agents[all] @ git+https://github.com/adamsingle/guild.git"
+```
+
+Replace `[all]` with whichever extras you installed originally (`[claude]`, `[gemini]`, `[openai]`, or omit entirely for the zero-dep Ollama-only install). No changes to your project files are needed after updating.
+
 ### Development install (recommended if you want to edit the code)
 
 ```bash
